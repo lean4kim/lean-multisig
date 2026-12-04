@@ -99,10 +99,10 @@ decreasing_by
   let rentPayer ← AccountView.resolveDup rentPayerRaw 2 creator
   AccountView.requireNonDup multisig
   AccountView.requireNonDup proposal
-  AccountView.requireWritable proposal
-  AccountView.requireSigner creator
-  AccountView.requireSigner rentPayer
-  AccountView.requireWritable rentPayer
+  let _proposalW  ← Geppetto.Safe.checkWritable proposal
+  let _creatorS   ← Geppetto.Safe.checkSigner creator
+  let _rentPayerM ← Geppetto.Safe.checkMutSigner rentPayer
+  let _sysProgV   ← Geppetto.Safe.checkSystemProg sysProg
 
   let msBumpOff ← MultisigAcc.validateAndBumpOff multisig progId
   let msPtr := AccountView.dataPtr multisig
