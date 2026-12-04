@@ -84,4 +84,29 @@ structure FreshPda where
   let fresh ← validateFreshPda sysProg pdaAcc
   allocateAndAssignFreshPda fresh payer progId space signersArrPtr
 
+/-- Validated System Program SOL transfer: enforces `sysProg` identity, `fromAcc` signer+writable, and `toAcc` writable. -/
+@[noinline] def transferSol
+    (sysProg fromAcc toAcc : AccountView) (lamports : UInt64) : SolanaM Unit := do
+  requireSystemProgram sysProg
+  AccountView.requireSigner fromAcc
+  AccountView.requireWritable fromAcc
+  AccountView.requireWritable toAcc
+  LeanSVM.CPI.systemTransfer sysProg fromAcc toAcc lamports
+
+/-- Grow `acc` data length to `neededLen` (at most +10240 bytes per instruction), topping up rent from `rentPayer`. -/
+@[noinline] def growAccountCapacity
+    (acc rentPayer sysProg : AccountView) (neededLen : UInt64) : SolanaM Unit := do
+  let curLen ← AccountView.dataLen acc
+  if neededLen > curLen then
+    SolanaM.require (neededLen - curLen ≤ 10240) Err.accountDataTooSmall
+    AccountView.requireWritable acc
+    AccountView.requireSigner rentPayer
+    AccountView.requireWritable rentPayer
+    requireSystemProgram sysProg
+    let curLamports ← AccountView.lamports acc
+    let minRent := rentExemptMinimum neededLen
+    if curLamports < minRent then
+      LeanSVM.CPI.systemTransfer sysProg rentPayer acc (minRent - curLamports)
+    rawStoreU64 (acc + ABI.accDataLenOffset) neededLen
+
 end LeanMultisig.Effects.Init

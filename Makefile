@@ -38,11 +38,11 @@ test-release:
 	LEAN_MULTISIG_SO=build/lean_multisig_release.so LEAN_MULTISIG_RELEASE_INIT=1 cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
 
 check-effects-boundary:
-	@if grep -rn "sysInvokeSignedC\|accLamportsOffset" LeanMultisig/Program/ LeanMultisig/Geppetto/; then \
-		echo "ERROR: raw CPI or lamport mutation found outside LeanMultisig/Effects/"; \
+	@if grep -rn "sysInvokeSignedC\|systemTransfer\|accLamportsOffset\|rawStore.*accDataLenOffset\|accDataLenOffset.*rawStore" LeanMultisig/Program/ LeanMultisig/Geppetto/; then \
+		echo "ERROR: raw CPI, lamport mutation, or account resize found outside LeanMultisig/Effects/"; \
 		exit 1; \
 	fi
-	@echo "[PASS] Effects boundary check: no sysInvokeSignedC or accLamportsOffset in Program/ or Geppetto/"
+	@echo "[PASS] Effects boundary check: no raw CPI, lamport mutation, or resize in Program/ or Geppetto/"
 
 test-ts: build/lean_multisig.so
 	npm --prefix tests/ts test

@@ -214,9 +214,7 @@ decreasing_by
     SolanaM.require tresEq Errors.invalidAccount
     let fee ← rawLoadU64 (pcPtr + ProgramConfigIx.offFee)
     if fee > 0 then
-      AccountView.requireWritable treasury
-      requireSystemProgram sysProg
-      LeanSVM.CPI.systemTransfer sysProg creator treasury fee
+      transferSol sysProg creator treasury fee
 
   -- Parse args starting at offset 8
   let (hasAuth, authPtr, off1) ← Borsh.readOptionPubkey ixPtr ixLen 8
@@ -492,18 +490,8 @@ decreasing_by
 
 /-- Grow `multisig` account data length to `neededLen` if needed, funded by `rentPayer` via `sysProg`. -/
 @[noinline] private def ensureMultisigCapacity
-    (multisig rentPayer sysProg : AccountView) (neededLen : UInt64) : SolanaM Unit := do
-  let curLen ← AccountView.dataLen multisig
-  if neededLen > curLen then
-    SolanaM.require (neededLen - curLen ≤ 10240) Err.accountDataTooSmall
-    AccountView.requireSigner rentPayer
-    AccountView.requireWritable rentPayer
-    requireSystemProgram sysProg
-    let curLamports ← AccountView.lamports multisig
-    let minRent := rentExemptMinimum neededLen
-    if curLamports < minRent then
-      LeanSVM.CPI.systemTransfer sysProg rentPayer multisig (minRent - curLamports)
-    rawStoreU64 (multisig + ABI.accDataLenOffset) neededLen
+    (multisig rentPayer sysProg : AccountView) (neededLen : UInt64) : SolanaM Unit :=
+  growAccountCapacity multisig rentPayer sysProg neededLen
 
 @[noinline] private def applyActionsLoop
     (multisig : AccountView) (txPtr txLen off : Ptr) (rem : UInt32) (tmp : Ptr)
