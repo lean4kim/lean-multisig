@@ -116,4 +116,102 @@ theorem wireStaticWritable_spec (accIdx numSigners numWritableSigned numWritable
     simp [h, UInt8.lt_iff_toNat_lt, hsub]
     omega
 
+/-! ### 5. Account-to-Model State Relation & Transition Preservation -/
+
+/-- Concrete wire-level snapshot of a `Proposal` account header and vote lists. -/
+structure ProposalWireSnapshot where
+  multisigKey : Pubkey
+  txIndex     : Nat
+  statusTag   : UInt8
+  approved    : List Pubkey
+  rejected    : List Pubkey
+  cancelled   : List Pubkey
+
+/-- State relation linking an on-chain `ProposalWireSnapshot` to a `Model.Proposal`. -/
+def ProposalStateRel (w : ProposalWireSnapshot) (p : Proposal) : Prop :=
+  w.multisigKey = p.multisig ∧
+  w.txIndex = p.transactionIndex ∧
+  w.statusTag = encodeStatusTag p.status ∧
+  w.approved = p.approved ∧
+  w.rejected = p.rejected ∧
+  w.cancelled = p.cancelled
+
+/-- Concrete wire-level snapshot of a `Multisig` account. -/
+structure MultisigWireSnapshot where
+  threshold     : Nat
+  txIndex       : Nat
+  staleTxIndex  : Nat
+  members       : List Member
+
+/-- State relation linking an on-chain `MultisigWireSnapshot` to a `Model.Multisig`. -/
+def MultisigStateRel (w : MultisigWireSnapshot) (m : Multisig) : Prop :=
+  w.threshold = m.threshold ∧
+  w.txIndex = m.transactionIndex ∧
+  w.staleTxIndex = m.staleTransactionIndex ∧
+  w.members = m.members
+
+/-- Initial proposal creation produces a valid state-related `Proposal` with empty vote lists. -/
+theorem proposalCreate_init_rel (msKey : Pubkey) (txIdx : Nat) (ts : Int) (isDraft : Bool) :
+    let st : ProposalStatus := if isDraft then .draft ts else .active ts
+    let p : Proposal :=
+      { multisig := msKey
+      , transactionIndex := txIdx
+      , status := st
+      , approved := []
+      , rejected := []
+      , cancelled := [] }
+    let w : ProposalWireSnapshot :=
+      { multisigKey := msKey
+      , txIndex := txIdx
+      , statusTag := if isDraft then ProposalAcc.statusDraft else ProposalAcc.statusActive
+      , approved := []
+      , rejected := []
+      , cancelled := [] }
+    ProposalStateRel w p ∧ p.approved.Nodup ∧ p.rejected.Nodup := by
+  cases isDraft <;> simp [ProposalStateRel, encodeStatusTag]
+
+/-- Any `Proposal` related to a wire snapshot with `statusTag = statusApproved`
+    satisfies `p.status = .approved _`. -/
+theorem proposalStateRel_approved_iff (w : ProposalWireSnapshot) (p : Proposal)
+    (hrel : ProposalStateRel w p) :
+    w.statusTag = ProposalAcc.statusApproved ↔ ∃ ts, p.status = .approved ts := by
+  rcases hrel with ⟨_, _, hst, _⟩
+  rw [hst]
+  cases hp : p.status <;> simp [encodeStatusTag, ProposalAcc.statusApproved,
+    ProposalAcc.statusDraft, ProposalAcc.statusActive, ProposalAcc.statusRejected,
+    ProposalAcc.statusExecuting, ProposalAcc.statusExecuted, ProposalAcc.statusCancelled]
+
+/-- Static CPI account key & privilege binding soundness:
+    when runtime key matches stored key (`keyEq = true`), outer signer matches
+    `(isStaticSigner || isPdaSigner)`, and outer writability holds whenever
+    `wireStaticWritable` requires it, the supplied CPI account satisfies both
+    identity and privilege invariants. -/
+def cpiAccountBound (keyEq isStaticSigner isPdaSigner outerSigner outerWritable : Bool)
+    (accIdx numSigners numWritableSigned numWritableUnsigned : UInt8) : Bool :=
+  keyEq &&
+  (!(isStaticSigner && !isPdaSigner) || outerSigner) &&
+  (!(wireStaticWritable accIdx numSigners numWritableSigned numWritableUnsigned) || outerWritable)
+
+theorem cpiAccountBound_sound
+    (keyEq isStaticSigner isPdaSigner outerSigner outerWritable : Bool)
+    (accIdx numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (h : cpiAccountBound keyEq isStaticSigner isPdaSigner outerSigner outerWritable
+          accIdx numSigners numWritableSigned numWritableUnsigned = true) :
+    keyEq = true ∧
+    (isStaticSigner = true → isPdaSigner = false → outerSigner = true) ∧
+    (wireStaticWritable accIdx numSigners numWritableSigned numWritableUnsigned = true →
+      outerWritable = true) := by
+  unfold cpiAccountBound at h
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true'] at h
+  rcases h with ⟨⟨hkey, hsig⟩, hwr⟩
+  refine ⟨hkey, ?_, ?_⟩
+  · intro hs hp
+    rcases hsig with hns | ho
+    · simp [hs, hp] at hns
+    · exact ho
+  · intro hw
+    rcases hwr with hnw | ho
+    · simp [hw] at hnw
+    · exact ho
+
 end LeanMultisig.Model.Refinement

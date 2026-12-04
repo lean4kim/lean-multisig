@@ -214,4 +214,100 @@ theorem proposalActivate_requires_accounts
             · cases h
           · cases h
 
+/-! ### 5. Strict Borsh `readBool` & `skipOptionString` Verification -/
+
+theorem borsh_readBool_pure (base len off err : UInt64) :
+    PureM (Borsh.readBool base len off err) := by
+  unfold Borsh.readBool
+  refine PureM.bind (borsh_readU8_pure _ _ _ _) (fun ⟨b, _⟩ => ?_)
+  exact PureM.bind (PureM.require _ _) (fun _ => PureM.pure _)
+
+theorem borsh_readBool_spec (base len off err : UInt64) (s s' : SvmState)
+    (v : Bool) (off' : UInt64)
+    (h : Borsh.readBool base len off err s = .ok (v, off') s') :
+    s' = s ∧ off < len ∧ off' = off + 1 ∧
+    s.readU8 (base + off) ≤ 1 ∧ (v = true ↔ s.readU8 (base + off) = 1) := by
+  unfold Borsh.readBool at h
+  dsimp only [bind, SolanaM.bind] at h
+  cases hu : Borsh.readU8 base len off err s with
+  | err e st => rw [hu] at h; cases h
+  | ok res s1 =>
+      rcases res with ⟨b, o1⟩
+      rcases borsh_readU8_spec base len off err s s1 b o1 hu with ⟨hs1, hlt, ho1, hval⟩
+      subst hs1; subst ho1
+      rw [hu] at h
+      dsimp only [SolanaM.require, SolanaM.pure, bind, SolanaM.bind, pure] at h
+      by_cases hle : b ≤ 1
+      · simp only [hle, decide_true, ↓reduceIte] at h
+        cases h
+        refine ⟨rfl, hlt, rfl, hval ▸ hle, ?_⟩
+        rw [← hval]
+        constructor
+        · intro hb; exact beq_iff_eq.mp hb
+        · intro hb; exact beq_iff_eq.mpr hb
+      · simp only [hle, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+        unfold SolanaM.fail at h
+        cases h
+
+theorem borsh_skipOptionString_pure (base len off maxLen err : UInt64) :
+    PureM (Borsh.skipOptionString base len off maxLen err) := by
+  unfold Borsh.skipOptionString
+  refine PureM.bind (borsh_readU8_pure _ _ _ _) (fun ⟨tag, _⟩ => ?_)
+  refine PureM.ite (tag == 0) (fun _ => PureM.pure _) (fun _ => ?_)
+  refine PureM.bind (PureM.require _ _) (fun _ => ?_)
+  refine PureM.bind (borsh_readU32_pure _ _ _ _) (fun ⟨_, _⟩ => ?_)
+  refine PureM.bind (PureM.require _ _) (fun _ => ?_)
+  exact PureM.bind (PureM.require _ _) (fun _ => PureM.pure _)
+
+theorem borsh_skipOptionString_spec (base len off maxLen err : UInt64)
+    (s s' : SvmState) (off' : UInt64)
+    (h : Borsh.skipOptionString base len off maxLen err s = .ok off' s') :
+    s' = s ∧ off < len ∧ off' ≤ len := by
+  have hpure : s' = s := PureM.eq_state (borsh_skipOptionString_pure base len off maxLen err) h
+  unfold Borsh.skipOptionString at h
+  dsimp only [bind, SolanaM.bind] at h
+  cases hu : Borsh.readU8 base len off err s with
+  | err e st => rw [hu] at h; cases h
+  | ok res s1 =>
+      rcases res with ⟨tag, o1⟩
+      rcases borsh_readU8_spec base len off err s s1 tag o1 hu with ⟨hs1, hlt, ho1, _⟩
+      subst hs1; subst ho1
+      rw [hu] at h
+      dsimp only at h
+      by_cases h0 : (tag == 0) = true
+      · simp only [h0, ↓reduceIte, SolanaM.pure, pure] at h
+        cases h
+        refine ⟨hpure, hlt, ?_⟩
+        exact UInt64.le_iff_toNat_le.mpr (by
+          have := UInt64.lt_iff_toNat_lt.mp hlt
+          have h1 : (1 : UInt64).toNat = 1 := rfl
+          rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by
+            have : len.toNat < 2^64 := len.toBitVec.isLt
+            omega)]
+          omega)
+      · simp only [h0, Bool.false_eq_true, ↓reduceIte] at h
+        dsimp only [SolanaM.require] at h
+        split at h
+        · dsimp only [SolanaM.pure, SolanaM.bind] at h
+          cases hu32 : Borsh.readU32 base len (off + 1) err s1 with
+          | err e st => rw [hu32] at h; cases h
+          | ok res2 s2 =>
+              rcases res2 with ⟨sLen, o2⟩
+              rcases borsh_readU32_spec base len (off + 1) err s1 s2 sLen o2 hu32 with ⟨hs2, _, _, ho2⟩
+              subst hs2; subst ho2
+              rw [hu32] at h
+              dsimp only [SolanaM.require] at h
+              by_cases hmax : sLen.toUInt64 ≤ maxLen
+              · simp only [hmax, decide_true, ↓reduceIte, SolanaM.pure, pure] at h
+                by_cases hcond : (off + 1 + 4 + sLen.toUInt64 ≤ len && off + 1 + 4 ≤ off + 1 + 4 + sLen.toUInt64) = true
+                · simp only [hcond, ↓reduceIte] at h
+                  cases h
+                  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
+                  exact ⟨hpure, hlt, hcond.1⟩
+                · simp only [hcond, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h
+                  cases h
+              · simp only [hmax, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h
+                cases h
+        · unfold SolanaM.fail at h; cases h
+
 end LeanMultisig.Program.Verify

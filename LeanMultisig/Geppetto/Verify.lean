@@ -47,4 +47,33 @@ theorem core_entrypoint_rejects_short_ix (input : Ptr) (s s1 : SvmState)
 theorem multisig_header_size_eq :
     LeanMultisig.Geppetto.Accounts.MultisigAcc.MultisigHeader.SIZE = 95 := rfl
 
+/-- `ProposalAcc.validateAndBumpOff` only succeeds if `acc` is owned by `progId`. -/
+theorem proposal_validate_requires_owner (acc : AccountView) (msKeyPtr progId : Ptr)
+    (bumpOff : UInt64) (s s' : SvmState)
+    (h : LeanMultisig.Geppetto.Accounts.ProposalAcc.validateAndBumpOff acc msKeyPtr progId s = .ok bumpOff s') :
+    readPubkey s (acc + ABI.accOwnerOffset) = readPubkey s progId := by
+  unfold LeanMultisig.Geppetto.Accounts.ProposalAcc.validateAndBumpOff at h
+  dsimp only [Bind.bind, SolanaM.bind] at h
+  cases ho : Geppetto.AccountView.requireOwner acc progId LeanMultisig.Wire.Errors.illegalAccountOwner s with
+  | err _ _ => rw [ho] at h; cases h
+  | ok _ so =>
+    exact (Geppetto.Verify.requireOwner_ok_iff acc progId _ s so).mp ho |>.2
+
+/-- `LeanMultisig.Geppetto.Core.entrypoint` succeeds only if `ixLen ≥ 8`
+    (assuming `lazyHeader` succeeds). -/
+theorem core_entrypoint_requires_8_bytes (input : Ptr) (s s1 s' : SvmState)
+    (numAccs : UInt64) (a0 ixPtr ixLen progId : Ptr)
+    (hHdr : Geppetto.Entrypoint.lazyHeader input s = .ok (numAccs, a0, ixPtr, ixLen, progId) s1)
+    (h : LeanMultisig.Geppetto.Core.entrypoint input s = .ok () s') :
+    8 ≤ ixLen := by
+  by_cases hge : 8 ≤ ixLen
+  · exact hge
+  · have hlt : ixLen < 8 := UInt64.lt_iff_toNat_lt.mpr (by
+      have hle := mt UInt64.le_iff_toNat_le.mpr hge
+      omega)
+    rcases core_entrypoint_rejects_short_ix input s s1 numAccs a0 ixPtr ixLen progId hHdr hlt with
+      ⟨code, sErr, herr⟩
+    rw [herr] at h
+    cases h
+
 end LeanMultisig.Geppetto.Verify
