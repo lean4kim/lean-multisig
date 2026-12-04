@@ -15,6 +15,7 @@ import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
 import LeanMultisig.Program.VaultIx
+import LeanMultisig.Effects.VaultExec
 
 namespace LeanMultisig.Program.BatchIx
 
@@ -23,6 +24,7 @@ open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 open LeanMultisig.Program.VaultIx
+open LeanMultisig.Effects.VaultExec
 
 /-! `Batch` account layout (`91` bytes). -/
 namespace BatchAcc
@@ -257,8 +259,6 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   let sbuf ← stackAlloc 480
   let tagBuf ← stackAlloc 48
   let cpiBuf ← stackAlloc 2368
-  let pdaKeysPtr := cpiBuf
-  let ebuf := cpiBuf + 160
   let totalAccs ← Input.numAccounts input
   SolanaM.require (totalAccs ≥ 5) Err.notEnoughAccountKeys
   let multisig := a0
@@ -306,70 +306,15 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   SolanaM.require (txLen ≥ BatchTxAcc.offEphemBumps + 15) Err.invalidAccountData
   let txDisc ← AccountView.readDataU64 txAcc BatchTxAcc.offDisc
   SolanaM.require (txDisc == Discriminators.accVaultBatchTransaction) Err.invalidAccountData
-  let txPtr := AccountView.dataPtr txAcc
-
-  let ephemLen ← rawLoadU32 (txPtr + BatchTxAcc.offEphemLen)
-  SolanaM.require (ephemLen ≤ 4) Err.invalidAccountData
-  let msgOff := BatchTxAcc.offEphemBumps + ephemLen.toUInt64
-  let (numSigners, off1) ← Borsh.readU8 txPtr txLen msgOff
-  let (numWritableSigned, off2) ← Borsh.readU8 txPtr txLen off1
-  let (numWritableUnsigned, off3) ← Borsh.readU8 txPtr txLen off2
-  let (numKeysU32, off4) ← Borsh.readU32 txPtr txLen off3
-  let numKeys := numKeysU32.toUInt64
-  let keysEnd := off4 + numKeys * 32
-  SolanaM.require (keysEnd ≤ txLen) Errors.invalidTransactionMessage
-  let (numIxsU32, off6) ← Borsh.readU32 txPtr txLen keysEnd
-  let lookupsCountOff ← skipCompiledIxs txPtr txLen off6 numIxsU32.toUInt64
-  let (numLookupsU32, lookupsOff) ← Borsh.readU32 txPtr txLen lookupsCountOff
-  let numLookups := numLookupsU32.toUInt64
-  let (totalWritableLookups, totalReadonlyLookups) ← countLookupsLoop txPtr txLen lookupsOff numLookups 0 0
-
-  let numRem := totalAccs - 5
-  SolanaM.require (totalAccs ≤ 36) Errors.invalidNumberOfAccounts
-  SolanaM.require (numRem == numLookups + numKeys + totalWritableLookups + totalReadonlyLookups) Errors.invalidNumberOfAccounts
-  collectAllAccs a0 0 totalAccs allAccsPtr
-  let lutAccsPtr := allAccsPtr + 40
-  let msgAccsPtr := lutAccsPtr + numLookups * 8
-  let numMsgAccs := numRem - numLookups
-  if numLookups > 0 then
-    verifyLookupsLoop txPtr txLen lookupsOff 0 numLookups lutAccsPtr msgAccsPtr numKeys (numKeys + totalWritableLookups)
 
   let vaultIndex ← rawLoadU8 (bPtr + BatchAcc.offVaultIdx)
   let vaultBump ← rawLoadU8 (bPtr + BatchAcc.offVaultBmp)
-  deriveVaultKeyWithBump (AccountView.keyPtr multisig) progId pdaKeysPtr vaultIndex vaultBump
-  rawStoreU64 tagBuf Seeds.tagMultisig
-  rawStoreU32 (tagBuf + 8) Seeds.tagVault0
-  rawStoreU8  (tagBuf + 12) Seeds.tagVault1
-  rawStoreU8  (tagBuf + 13) vaultIndex
-  rawStoreU8  (tagBuf + 14) vaultBump
-  rawStoreU64 sbuf tagBuf
-  rawStoreU64 (sbuf + 8) 8
-  rawStoreU64 (sbuf + 16) (AccountView.keyPtr multisig)
-  rawStoreU64 (sbuf + 24) 32
-  rawStoreU64 (sbuf + 32) (tagBuf + 8)
-  rawStoreU64 (sbuf + 40) 5
-  rawStoreU64 (sbuf + 48) (tagBuf + 13)
-  rawStoreU64 (sbuf + 56) 1
-  rawStoreU64 (sbuf + 64) (tagBuf + 14)
-  rawStoreU64 (sbuf + 72) 1
-  let signersArrPtr := sbuf + 400
-  rawStoreU64 signersArrPtr sbuf
-  rawStoreU64 (signersArrPtr + 8) 5
-  if ephemLen > 0 then
-    rawStoreU64 (tagBuf + 24) tagEphem0
-    rawStoreU64 (tagBuf + 32) tagEphem1
-    writeEphemSignersLoop (txPtr + BatchTxAcc.offEphemBumps) (AccountView.keyPtr batch) progId pdaKeysPtr sbuf tagBuf ebuf 0 ephemLen.toUInt64
-
-  -- C1: Bind all resolved static accounts, writability, and signer privileges before CPI
-  validateMsgAccounts (txPtr + off4) msgAccsPtr pdaKeysPtr numKeys totalWritableLookups numMsgAccs (1 + ephemLen.toUInt64) numSigners numWritableSigned numWritableUnsigned 0
-
-  -- Update execution state before CPI (prevents self-CPI reentrancy)
-  rawStoreU32 (bPtr + BatchAcc.offExecIdx) nextExecIdx
-  if nextExecIdx == batchSize then
-    rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
-    rawStoreU64 (propPtr + ProposalAcc.offTs) now
-
-  execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr batch) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
+  LeanMultisig.Effects.VaultExec.executeApprovedMessage
+    input a0 progId multisig proposal txAcc
+    (AccountView.keyPtr batch) (AccountView.keyPtr batch) (AccountView.keyPtr txAcc)
+    BatchTxAcc.offEphemLen BatchTxAcc.offEphemBumps
+    vaultIndex vaultBump 5 now true bPtr nextExecIdx batchSize
+    allAccsPtr sbuf tagBuf cpiBuf
 
 /-- `vault_batch_transaction_account_close`
     Accounts: `multisig`, `proposal`, `batch` (mut), `transaction` (mut, last in batch), `rent_collector` (mut), `system_program`

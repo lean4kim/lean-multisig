@@ -11,6 +11,7 @@ import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
+import LeanMultisig.Effects.VaultExec
 
 namespace LeanMultisig.Program.VaultIx
 
@@ -19,6 +20,7 @@ open LeanSVM.CPI
 open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
+open LeanMultisig.Effects.VaultExec
 
 @[noinline] def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
   Seeds.findCanonicalTransactionBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
@@ -754,8 +756,6 @@ decreasing_by
   let sbuf ← stackAlloc 480
   let tagBuf ← stackAlloc 48
   let cpiBuf ← stackAlloc 2368
-  let pdaKeysPtr := cpiBuf
-  let ebuf := cpiBuf + 160
   let totalAccs ← Input.numAccounts input
   SolanaM.require (totalAccs ≥ 4) Err.notEnoughAccountKeys
   let multisig := a0
@@ -802,70 +802,14 @@ decreasing_by
   let now ← getClockTimestamp
   SolanaM.require (i64Ge now approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
 
-  -- Parse `VaultTransactionMessage` starting after `ephemeral_signer_bumps`
-  let ephemLen ← rawLoadU32 (txPtr + VaultTxAcc.offEphemLen)
-  SolanaM.require (ephemLen ≤ 4) Err.invalidAccountData
-  let msgOff := VaultTxAcc.offEphemBumps + ephemLen.toUInt64
-  let (numSigners, off1) ← Borsh.readU8 txPtr txLen msgOff
-  let (numWritableSigned, off2) ← Borsh.readU8 txPtr txLen off1
-  let (numWritableUnsigned, off3) ← Borsh.readU8 txPtr txLen off2
-  let (numKeysU32, off4) ← Borsh.readU32 txPtr txLen off3
-  let numKeys := numKeysU32.toUInt64
-  let keysEnd := off4 + numKeys * 32
-  SolanaM.require (keysEnd ≤ txLen) Errors.invalidTransactionMessage
-  let (numIxsU32, off6) ← Borsh.readU32 txPtr txLen keysEnd
-  let lookupsCountOff ← skipCompiledIxs txPtr txLen off6 numIxsU32.toUInt64
-  let (numLookupsU32, lookupsOff) ← Borsh.readU32 txPtr txLen lookupsCountOff
-  let numLookups := numLookupsU32.toUInt64
-  let (totalWritableLookups, totalReadonlyLookups) ← countLookupsLoop txPtr txLen lookupsOff numLookups 0 0
-
-  -- Collect all accounts (resolving any duplicate stubs) and split remaining_accounts = [LUTs.., msgAccs..]
-  let numRem := totalAccs - 4
-  SolanaM.require (totalAccs ≤ 36) Errors.invalidNumberOfAccounts
-  SolanaM.require (numRem == numLookups + numKeys + totalWritableLookups + totalReadonlyLookups) Errors.invalidNumberOfAccounts
-  collectAllAccs a0 0 totalAccs allAccsPtr
-  let lutAccsPtr := allAccsPtr + 32
-  let msgAccsPtr := lutAccsPtr + numLookups * 8
-  let numMsgAccs := numRem - numLookups
-  if numLookups > 0 then
-    verifyLookupsLoop txPtr txLen lookupsOff 0 numLookups lutAccsPtr msgAccsPtr numKeys (numKeys + totalWritableLookups)
-
-  -- Build Vault PDA signer seeds + Ephemeral Signer PDA seeds in `sbuf` (`[0..400]` seeds, `[400..480]` array)
   let vaultIndex ← rawLoadU8 (txPtr + VaultTxAcc.offVaultIndex)
   let vaultBump ← rawLoadU8 (txPtr + VaultTxAcc.offVaultBump)
-  deriveVaultKeyWithBump (AccountView.keyPtr multisig) progId pdaKeysPtr vaultIndex vaultBump
-  rawStoreU64 tagBuf Seeds.tagMultisig
-  rawStoreU32 (tagBuf + 8) Seeds.tagVault0
-  rawStoreU8  (tagBuf + 12) Seeds.tagVault1
-  rawStoreU8  (tagBuf + 13) vaultIndex
-  rawStoreU8  (tagBuf + 14) vaultBump
-  rawStoreU64 sbuf tagBuf
-  rawStoreU64 (sbuf + 8) 8
-  rawStoreU64 (sbuf + 16) (AccountView.keyPtr multisig)
-  rawStoreU64 (sbuf + 24) 32
-  rawStoreU64 (sbuf + 32) (tagBuf + 8)
-  rawStoreU64 (sbuf + 40) 5
-  rawStoreU64 (sbuf + 48) (tagBuf + 13)
-  rawStoreU64 (sbuf + 56) 1
-  rawStoreU64 (sbuf + 64) (tagBuf + 14)
-  rawStoreU64 (sbuf + 72) 1
-  let signersArrPtr := sbuf + 400
-  rawStoreU64 signersArrPtr sbuf
-  rawStoreU64 (signersArrPtr + 8) 5
-  if ephemLen > 0 then
-    rawStoreU64 (tagBuf + 24) tagEphem0
-    rawStoreU64 (tagBuf + 32) tagEphem1
-    writeEphemSignersLoop (txPtr + VaultTxAcc.offEphemBumps) (AccountView.keyPtr txAcc) progId pdaKeysPtr sbuf tagBuf ebuf 0 ephemLen.toUInt64
-
-  -- C1: Bind all resolved static accounts, writability, and signer privileges before CPI
-  validateMsgAccounts (txPtr + off4) msgAccsPtr pdaKeysPtr numKeys totalWritableLookups numMsgAccs (1 + ephemLen.toUInt64) numSigners numWritableSigned numWritableUnsigned 0
-
-  -- Mark proposal Executed before CPI (prevents self-CPI reentrancy)
-  rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
-  rawStoreU64 (propPtr + ProposalAcc.offTs) now
-
-  -- Execute all compiled instructions using hoisted stack CPI buffer (40B ix + 32*16B metas + 32*56B infos)
-  execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) 0 signersArrPtr cpiBuf
+  LeanMultisig.Effects.VaultExec.executeApprovedMessage
+    input a0 progId multisig proposal txAcc
+    (AccountView.keyPtr txAcc) (AccountView.keyPtr txAcc) 0
+    VaultTxAcc.offEphemLen VaultTxAcc.offEphemBumps
+    vaultIndex vaultBump 4 now false 0 0 0
+    allAccsPtr sbuf tagBuf cpiBuf
 
 /-- `vault_transaction_accounts_close`
     Accounts:
