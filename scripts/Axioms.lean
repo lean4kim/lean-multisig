@@ -72,6 +72,8 @@ import LeanMultisig
 #print axioms LeanMultisig.Program.Verify.closeAccount_requires_writable_non_aliased
 #print axioms LeanMultisig.Program.Verify.spendingLimitFor_requires_owner_disc_multisig
 #print axioms LeanMultisig.Program.Verify.validateMsgAccounts_static_key_bound
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_pure
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_all_static_keys_bound
 #print axioms LeanMultisig.Geppetto.Verify.multisig_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.proposal_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_rejects_short_ix

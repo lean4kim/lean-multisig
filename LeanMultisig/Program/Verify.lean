@@ -493,4 +493,196 @@ theorem validateMsgAccounts_static_key_bound
       · simp only [hb, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h
         cases h
 
+private theorem matchesAnyPdaKey_pure
+    (keyPtr pdaKeysPtr : Ptr) (idx count : UInt64) :
+    PureM (Effects.VaultExec.matchesAnyPdaKey keyPtr pdaKeysPtr idx count) := by
+  intro s v s' h
+  unfold Effects.VaultExec.matchesAnyPdaKey at h
+  by_cases hlt : idx < count
+  · simp only [hlt, ↓reduceDIte, bind, SolanaM.bind] at h
+    cases heq : pubkeyEq keyPtr (pdaKeysPtr + idx * 32) s with
+    | err e st => rw [heq] at h; cases h
+    | ok b s1 =>
+        have hs1 : s1 = s := PureM.eq_state (PureM.pubkeyEq _ _) heq
+        rw [hs1] at heq; rw [heq] at h; dsimp only at h
+        by_cases hb : b = true
+        · simp only [hb, ↓reduceIte, SolanaM.pure, pure] at h
+          cases h; rfl
+        · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+          exact matchesAnyPdaKey_pure keyPtr pdaKeysPtr (idx + 1) count s v s' h
+  · simp only [hlt, ↓reduceDIte, SolanaM.pure, pure] at h
+    cases h; rfl
+termination_by count.toNat - idx.toNat
+decreasing_by
+  have hlt' : idx.toNat < count.toNat := UInt64.lt_iff_toNat_lt.mp hlt
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : count.toNat < UInt64.size := count.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (idx + 1).toNat = idx.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+private theorem validateMsgAccounts_step
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (i : UInt64) (s s' : SvmState)
+    (hi : i < numMsgAccs)
+    (h : Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+          numKeys totalWritableLookups numMsgAccs numPdaSigners
+          numSigners numWritableSigned numWritableUnsigned i s = .ok () s') :
+    Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned (i + 1) s = .ok () s' := by
+  unfold Effects.VaultExec.validateMsgAccounts at h
+  simp only [hi, ↓reduceDIte, bind, SolanaM.bind, LeanSVM.rawLoadU64] at h
+  by_cases hst : i < numKeys
+  · simp only [hst, decide_true, ↓reduceIte] at h
+    dsimp only [SolanaM.bind] at h
+    cases hq : pubkeyEq (AccountView.keyPtr (s.readU64 (msgAccsPtr + i * 8))) (staticKeysPtr + i * 32) s with
+    | err e st => rw [hq] at h; cases h
+    | ok b s1 =>
+        have hs1 : s1 = s := PureM.eq_state (PureM.pubkeyEq _ _) hq
+        rw [hs1] at hq; rw [hq] at h; dsimp only [SolanaM.require] at h
+        by_cases hb : b = true
+        · simp only [hb, ↓reduceIte, SolanaM.pure] at h
+          by_cases hw :
+              (if i < numSigners.toUInt64 then i < numWritableSigned.toUInt64
+               else i - numSigners.toUInt64 < numWritableUnsigned.toUInt64)
+          · simp only [hw, ↓reduceIte] at h
+            dsimp only [SolanaM.bind] at h
+            cases hr : (AccountView.requireWritable (s.readU64 (msgAccsPtr + i * 8))) s with
+            | err e st => rw [hr] at h; cases h
+            | ok _ s2 =>
+                have hs2 : s2 = s := PureM.eq_state (PureM.requireWritable _) hr
+                rw [hs2] at hr; rw [hr] at h
+                by_cases hsig : (true && decide (i < numSigners.toUInt64)) = true
+                · simp only [hsig, ↓reduceIte] at h
+                  dsimp only [SolanaM.bind] at h
+                  cases hs : AccountView.isSigner (s.readU64 (msgAccsPtr + i * 8)) s with
+                  | err e st => rw [hs] at h; cases h
+                  | ok outerSig s3 =>
+                      have hs3 : s3 = s := PureM.eq_state (PureM.isSigner _) hs
+                      rw [hs3] at hs; rw [hs] at h; dsimp only at h
+                      by_cases ho : (!outerSig) = true
+                      · simp only [ho, ↓reduceIte] at h
+                        dsimp only [SolanaM.bind] at h
+                        cases hm : Effects.VaultExec.matchesAnyPdaKey
+                            (AccountView.keyPtr (s.readU64 (msgAccsPtr + i * 8))) pdaKeysPtr 0 numPdaSigners s with
+                        | err e st => rw [hm] at h; cases h
+                        | ok pdaSig s4 =>
+                            have hs4 : s4 = s := PureM.eq_state (matchesAnyPdaKey_pure _ _ _ _) hm
+                            rw [hs4] at hm; rw [hm] at h; dsimp only [SolanaM.require] at h
+                            by_cases hp : pdaSig = true
+                            · simp only [hp, ↓reduceIte, SolanaM.pure] at h; exact h
+                            · simp only [hp, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+                      · simp only [ho, Bool.false_eq_true, ↓reduceIte] at h; exact h
+                · simp only [hsig, Bool.false_eq_true, ↓reduceIte] at h; exact h
+          · simp only [hw, ↓reduceIte] at h
+            by_cases hsig : (true && decide (i < numSigners.toUInt64)) = true
+            · simp only [hsig, ↓reduceIte] at h
+              dsimp only [SolanaM.bind] at h
+              cases hs : AccountView.isSigner (s.readU64 (msgAccsPtr + i * 8)) s with
+              | err e st => rw [hs] at h; cases h
+              | ok outerSig s3 =>
+                  have hs3 : s3 = s := PureM.eq_state (PureM.isSigner _) hs
+                  rw [hs3] at hs; rw [hs] at h; dsimp only at h
+                  by_cases ho : (!outerSig) = true
+                  · simp only [ho, ↓reduceIte] at h
+                    dsimp only [SolanaM.bind] at h
+                    cases hm : Effects.VaultExec.matchesAnyPdaKey
+                        (AccountView.keyPtr (s.readU64 (msgAccsPtr + i * 8))) pdaKeysPtr 0 numPdaSigners s with
+                    | err e st => rw [hm] at h; cases h
+                    | ok pdaSig s4 =>
+                        have hs4 : s4 = s := PureM.eq_state (matchesAnyPdaKey_pure _ _ _ _) hm
+                        rw [hs4] at hm; rw [hm] at h; dsimp only [SolanaM.require] at h
+                        by_cases hp : pdaSig = true
+                        · simp only [hp, ↓reduceIte, SolanaM.pure] at h; exact h
+                        · simp only [hp, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+                  · simp only [ho, Bool.false_eq_true, ↓reduceIte] at h; exact h
+            · simp only [hsig, Bool.false_eq_true, ↓reduceIte] at h; exact h
+        · simp only [hb, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+  · simp only [hst, decide_false, Bool.false_eq_true, Bool.false_and, ↓reduceIte] at h
+    by_cases hw : i < numKeys + totalWritableLookups
+    · simp only [hw, ↓reduceIte] at h
+      dsimp only [SolanaM.bind] at h
+      cases hr : (AccountView.requireWritable (s.readU64 (msgAccsPtr + i * 8))) s with
+      | err e st => rw [hr] at h; cases h
+      | ok _ s2 =>
+          have hs2 : s2 = s := PureM.eq_state (PureM.requireWritable _) hr
+          rw [hs2] at hr; rw [hr] at h; exact h
+    · simp only [hw, ↓reduceIte] at h; exact h
+
+theorem validateMsgAccounts_pure
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (i : UInt64) :
+    PureM (Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+            numKeys totalWritableLookups numMsgAccs numPdaSigners
+            numSigners numWritableSigned numWritableUnsigned i) := by
+  intro s v s' h
+  by_cases hi : i < numMsgAccs
+  · have hnext := validateMsgAccounts_step staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned i s s' hi h
+    exact validateMsgAccounts_pure staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned (i + 1) s v s' hnext
+  · unfold Effects.VaultExec.validateMsgAccounts at h
+    simp only [hi, ↓reduceDIte, SolanaM.pure, pure] at h
+    cases h; rfl
+termination_by numMsgAccs.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < numMsgAccs.toNat := UInt64.lt_iff_toNat_lt.mp hi
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : numMsgAccs.toNat < UInt64.size := numMsgAccs.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+theorem validateMsgAccounts_all_static_keys_bound
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (i j : UInt64) (s s' : SvmState)
+    (hle : i ≤ j) (hj : j < numMsgAccs) (hstatic : j < numKeys)
+    (h : Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+          numKeys totalWritableLookups numMsgAccs numPdaSigners
+          numSigners numWritableSigned numWritableUnsigned i s = .ok () s') :
+    let acc := s.readU64 (msgAccsPtr + j * 8)
+    readPubkey s (acc + ABI.accKeyOffset) = readPubkey s (staticKeysPtr + j * 32) := by
+  by_cases hij : i = j
+  · subst hij
+    exact validateMsgAccounts_static_key_bound staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned i s s' hj hstatic h
+  · have hi : i < numMsgAccs := UInt64.lt_of_le_of_lt hle hj
+    have hlt_ij : i < j := UInt64.lt_iff_le_and_ne.mpr ⟨hle, hij⟩
+    have hlt_in : i.toNat < numMsgAccs.toNat := UInt64.lt_iff_toNat_lt.mp hi
+    have h1 : (1 : UInt64).toNat = 1 := rfl
+    have hsz : numMsgAccs.toNat < UInt64.size := numMsgAccs.toBitVec.isLt
+    have hszVal : UInt64.size = 18446744073709551616 := rfl
+    have hadd : (i + 1).toNat = i.toNat + 1 := by
+      rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+    have hle' : i + 1 ≤ j := by
+      rw [UInt64.le_iff_toNat_le, hadd]
+      exact UInt64.lt_iff_toNat_lt.mp hlt_ij
+    have hnext := validateMsgAccounts_step staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned i s s' hi h
+    exact validateMsgAccounts_all_static_keys_bound staticKeysPtr msgAccsPtr pdaKeysPtr
+      numKeys totalWritableLookups numMsgAccs numPdaSigners
+      numSigners numWritableSigned numWritableUnsigned (i + 1) j s s' hle' hj hstatic hnext
+termination_by numMsgAccs.toNat - i.toNat
+decreasing_by
+  have _hlt : i.toNat < numMsgAccs.toNat := UInt64.lt_iff_toNat_lt.mp hi
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have _hsz : numMsgAccs.toNat < UInt64.size := numMsgAccs.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have _hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
 end LeanMultisig.Program.Verify

@@ -165,7 +165,7 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
-private def matchesAnyPdaKey (keyPtr pdaKeysPtr : Ptr) (i n : UInt64) : SolanaM Bool := do
+def matchesAnyPdaKey (keyPtr pdaKeysPtr : Ptr) (i n : UInt64) : SolanaM Bool := do
   if h : i < n then
     let eq ← pubkeyEq keyPtr (pdaKeysPtr + i * 32)
     if eq then return true
