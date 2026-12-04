@@ -3,6 +3,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AccountInfo,
+  AddressLookupTableAccount,
+  AddressLookupTableProgram,
   Connection,
   Keypair,
   LAMPORTS_PER_SOL,
@@ -52,6 +54,17 @@ function makeConnectionShim(svm: LiteSVM): Connection {
         lamports: Number(acc.lamports),
         owner: new PublicKey(acc.programAddress),
         rentEpoch: 0,
+      };
+    },
+    async getAddressLookupTable(accountKey: PublicKey) {
+      const acc = svm.getAccount(addr(accountKey));
+      if (!acc.exists) return { context: { slot: 0 }, value: null };
+      return {
+        context: { slot: 0 },
+        value: new AddressLookupTableAccount({
+          key: accountKey,
+          state: AddressLookupTableAccount.deserialize(Uint8Array.from(acc.data)),
+        }),
       };
     },
     async getMultipleAccountsInfo(
@@ -547,6 +560,107 @@ async function main() {
   prop3 = await Proposal.fromAccountAddress(connection, prop3Pda);
   assert.equal(prop3.status.__kind, "Cancelled");
   console.log("[PASS] @sqds/multisig Draft -> Activate -> Approve -> Cancel");
+
+  // 5. Ephemeral Signer + Address Lookup Table (LUT) in VaultTransaction
+  const txIndex4 = 4n;
+  const [tx4Pda] = multisig.getTransactionPda({
+    multisigPda,
+    index: txIndex4,
+  });
+  const [ephem0Pda] = multisig.getEphemeralSignerPda({
+    transactionPda: tx4Pda,
+    ephemeralSignerIndex: 0,
+  });
+  svm.airdrop(addr(ephem0Pda), BigInt(2 * LAMPORTS_PER_SOL) as never);
+
+  const lutRecipient = Keypair.generate();
+  const lutKey = Keypair.generate().publicKey;
+  // Seed a valid AddressLookupTable account owned by AddressLookupTab1e1111111111111111111111111
+  const lutData = Buffer.alloc(56 + 32);
+  lutData.writeUInt32LE(1, 0); // LookupTable type discriminator = 1
+  lutData.writeBigUInt64LE(0xffffffffffffffffn, 4); // deactivationSlot = u64::MAX
+  lutRecipient.publicKey.toBuffer().copy(lutData, 56);
+  svm.setAccount({
+    address: addr(lutKey),
+    lamports: 1_000_000_000n as never,
+    data: new Uint8Array(lutData),
+    executable: false,
+    programAddress: addr(AddressLookupTableProgram.programId),
+    space: BigInt(lutData.length),
+  });
+  const lutAccount = new AddressLookupTableAccount({
+    key: lutKey,
+    state: {
+      deactivationSlot: 0xffffffffffffffffn,
+      lastExtendedSlot: 0,
+      lastExtendedSlotStartIndex: 0,
+      authority: undefined,
+      addresses: [lutRecipient.publicKey],
+    },
+  });
+
+  const ephemTransferIx = SystemProgram.transfer({
+    fromPubkey: ephem0Pda,
+    toPubkey: lutRecipient.publicKey,
+    lamports: 500_000_000,
+  });
+  const tx4Msg = new TransactionMessage({
+    payerKey: vaultPda,
+    recentBlockhash: svm.latestBlockhash() as string,
+    instructions: [ephemTransferIx],
+  });
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.vaultTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex4,
+        creator: alice.publicKey,
+        vaultIndex: 0,
+        ephemeralSigners: 1,
+        transactionMessage: tx4Msg,
+        addressLookupTableAccounts: [lutAccount],
+      }),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex4,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex4,
+      }),
+    ],
+    "vaultTransactionCreate(4) with ephem + LUT"
+  );
+
+  const vt4 = await VaultTransaction.fromAccountAddress(connection, tx4Pda);
+  assert.equal(vt4.ephemeralSignerBumps.length, 1, "1 ephemeral signer bump");
+  assert.equal(vt4.message.addressTableLookups.length, 1, "1 LUT lookup");
+
+  // Advance clock past timeLock (5s)
+  const clk = svm.getClock();
+  clk.unixTimestamp += 6n;
+  svm.setClock(clk);
+
+  const { instruction: execLutIx } =
+    await multisig.instructions.vaultTransactionExecute({
+      connection,
+      multisigPda,
+      transactionIndex: txIndex4,
+      member: alice.publicKey,
+    });
+  sendIx(svm, alice, [], [execLutIx], "vaultTransactionExecute(4) ephem + LUT");
+  assert.equal(
+    svm.getBalance(addr(lutRecipient.publicKey)),
+    500_000_000n,
+    "lutRecipient received 0.5 SOL signed by ephemeral signer PDA via LUT"
+  );
+  console.log("[PASS] @sqds/multisig Ephemeral Signer + Address Lookup Table (LUT) VaultTransaction");
 
   console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
 }
