@@ -112,6 +112,32 @@ fn main() {
 
     let (program_config, _) = program_config_pda();
     let is_full_build = !so_env.contains("core") && !so_env.contains("geppetto");
+    if std::env::var("LEAN_MULTISIG_VERIFY_REJECT_DEV_INIT").is_ok() {
+        let dev_test_init = Keypair::new_from_array([7u8; 32]);
+        svm.airdrop(&dev_test_init.pubkey(), 1_000_000_000).unwrap();
+        let mut test_key_init = Vec::new();
+        test_key_init.extend_from_slice(&disc("global", "program_config_init"));
+        test_key_init.extend_from_slice(creator.pubkey().as_ref());
+        test_key_init.extend_from_slice(&0u64.to_le_bytes());
+        test_key_init.extend_from_slice(treasury.pubkey().as_ref());
+        assert!(send_ix(
+            &mut svm,
+            &dev_test_init,
+            &[&dev_test_init],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(program_config, false),
+                    AccountMeta::new(dev_test_init.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: test_key_init,
+            },
+        )
+        .is_err());
+        println!("[PASS] Operator release ELF rejected dev/test ProgramConfig initializer");
+        return;
+    }
     if is_full_build {
         let dev_test_init = Keypair::new_from_array([7u8; 32]);
         let is_release_init = std::env::var("LEAN_MULTISIG_RELEASE_INIT").is_ok();
@@ -1582,6 +1608,83 @@ fn main() {
             "vault_transaction_create_from_buffer exceeded 1M CUs: {cu_from_buf}"
         );
         println!("[PASS] Deterministic buffered-vault CU regression ({cu_from_buf} CUs < 1M)");
+
+        // Deterministic controlled multisig + addSpendingLimit CU regression
+        let ctrl_cu_key = Keypair::new_from_array([0x44u8; 32]);
+        let sl_cu_key = Keypair::new_from_array([0x45u8; 32]);
+        let (ctrl_ms_cu, _) = multisig_pda(&ctrl_cu_key.pubkey());
+        let (sl_cu_pda, _) = Address::find_program_address(
+            &[
+                b"multisig",
+                ctrl_ms_cu.as_ref(),
+                b"spending_limit",
+                sl_cu_key.pubkey().as_ref(),
+            ],
+            &SQUADS_V4_PROGRAM_ID,
+        );
+        let mut ctrl_create_data = Vec::new();
+        ctrl_create_data.extend_from_slice(&disc("global", "multisig_create_v2"));
+        ctrl_create_data.push(1); // config_authority = Some(m_cu)
+        ctrl_create_data.extend_from_slice(m_cu.pubkey().as_ref());
+        ctrl_create_data.extend_from_slice(&1u16.to_le_bytes());
+        ctrl_create_data.extend_from_slice(&1u32.to_le_bytes());
+        ctrl_create_data.extend_from_slice(m_cu.pubkey().as_ref());
+        ctrl_create_data.push(7);
+        ctrl_create_data.extend_from_slice(&0u32.to_le_bytes());
+        ctrl_create_data.push(0);
+        ctrl_create_data.push(0);
+        let cu_ms = send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &ctrl_cu_key],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(program_config, false),
+                    AccountMeta::new(treasury.pubkey(), false),
+                    AccountMeta::new(ctrl_ms_cu, false),
+                    AccountMeta::new_readonly(ctrl_cu_key.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: ctrl_create_data,
+            },
+        )
+        .expect("controlled multisig_create_v2 CU failed");
+
+        let mut add_sl_cu = Vec::new();
+        add_sl_cu.extend_from_slice(&disc("global", "multisig_add_spending_limit"));
+        add_sl_cu.extend_from_slice(sl_cu_key.pubkey().as_ref());
+        add_sl_cu.push(0);
+        add_sl_cu.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref());
+        add_sl_cu.extend_from_slice(&100_000_000u64.to_le_bytes());
+        add_sl_cu.push(1); // Day
+        add_sl_cu.extend_from_slice(&1u32.to_le_bytes());
+        add_sl_cu.extend_from_slice(m_cu.pubkey().as_ref());
+        add_sl_cu.extend_from_slice(&0u32.to_le_bytes());
+        add_sl_cu.push(0);
+        let cu_sl = send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m_cu],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(ctrl_ms_cu, false),
+                    AccountMeta::new_readonly(m_cu.pubkey(), true),
+                    AccountMeta::new(sl_cu_pda, false),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: add_sl_cu,
+            },
+        )
+        .expect("multisig_add_spending_limit CU failed");
+        assert!(
+            cu_ms + cu_sl < 1_000_000,
+            "controlled multisig + addSpendingLimit exceeded 1M combined CUs: {cu_ms} + {cu_sl}"
+        );
+        println!("[PASS] Deterministic controlled multisig + addSpendingLimit CU regression ({cu_ms} + {cu_sl} CUs < 1M)");
     }
 
     println!("\nAll Squads v4 drop-in LiteSVM compatibility tests PASSED!");

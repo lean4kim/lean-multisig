@@ -59,6 +59,22 @@ abbrev testInitKeyW3 : UInt64 := 0x2cd2461469ea1e42
   SolanaM.require eq Err.invalidSeeds
   return b
 
+@[noinline] def verifyProgramConfigPda (expectedKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
+  let buf ← stackAlloc 160
+  rawStoreU64 buf Seeds.tagMultisig
+  rawStoreU64 (buf + 8) tagProgramConfig0
+  rawStoreU32 (buf + 16) tagProgramConfig1
+  rawStoreU16 (buf + 20) tagProgramConfig2
+  Seeds.writePdaMarker (buf + 23)
+  let outPtr := buf + 48
+  let slices := buf + 80
+  Seeds.writeShaSlice slices 0 buf 8
+  Seeds.writeShaSlice slices 1 (buf + 8) 14
+  Seeds.writeShaSlice slices 2 (buf + 22) 1
+  Seeds.writeShaSlice slices 3 progIdPtr 32
+  Seeds.writeShaSlice slices 4 (buf + 23) 21
+  Seeds.findMatchingBumpLoop slices 5 (buf + 22) outPtr expectedKeyPtr 255
+
 @[noinline] private def initProgramConfigPda
     (sysProg payer pcAcc : AccountView) (progId : Ptr) (pcBump : UInt8) : SolanaM Unit := do
   let sbuf ← stackAlloc 64
@@ -78,7 +94,7 @@ abbrev testInitKeyW3 : UInt64 := 0x2cd2461469ea1e42
   SolanaM.require (dlen ≥ spaceSize) Err.invalidAccountData
   let disc ← AccountView.readDataU64 pcAcc 0
   SolanaM.require (disc == Discriminators.accProgramConfig) Err.invalidAccountData
-  let _ ← findProgramConfigBump (AccountView.keyPtr pcAcc) progId
+  let _ ← verifyProgramConfigPda (AccountView.keyPtr pcAcc) progId
 
 /-- `program_config_init`
     Accounts: `program_config` (writable PDA), `initializer` (signer, writable), `system_program`

@@ -37,6 +37,10 @@ test-release:
 	@if [ ! -f build/lean_multisig_release.so ]; then echo "Run make release PROGRAM_CONFIG_INIT_KEY=... first"; exit 1; fi
 	LEAN_MULTISIG_SO=build/lean_multisig_release.so LEAN_MULTISIG_RELEASE_INIT=1 cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
 
+verify-release-rejects-dev-key:
+	@if [ ! -f build/lean_multisig_release.so ]; then echo "Run make release PROGRAM_CONFIG_INIT_KEY=... first"; exit 1; fi
+	LEAN_MULTISIG_SO=build/lean_multisig_release.so LEAN_MULTISIG_VERIFY_REJECT_DEV_INIT=1 cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
+
 check-effects-boundary:
 	@if grep -rn "sysInvokeSignedC\|systemTransfer\|accLamportsOffset\|rawStore.*accDataLenOffset\|accDataLenOffset.*rawStore" LeanMultisig/Program/ LeanMultisig/Geppetto/; then \
 		echo "ERROR: raw CPI, lamport mutation, or account resize found outside LeanMultisig/Effects/"; \

@@ -911,6 +911,14 @@ async function main() {
         createKey: ctrlCreateKey.publicKey,
         rentCollector: alice.publicKey,
       }),
+    ],
+    "controlled multisigCreateV2"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.multisigAddSpendingLimit({
         multisigPda: ctrlMsPda,
         configAuthority: alice.publicKey,
@@ -925,7 +933,7 @@ async function main() {
         destinations: [slDest],
       }),
     ],
-    "controlled multisig + addSpendingLimit"
+    "controlled multisigAddSpendingLimit"
   );
 
   const slAcc = await multisig.accounts.SpendingLimit.fromAccountAddress(
