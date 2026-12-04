@@ -144,7 +144,7 @@ theorem full_entrypoint_requires_8_bytes (input : Ptr) (s s' : SvmState)
     (h : LeanMultisig.Program.entrypoint input s = .ok () s') :
     ∃ numAccs a0 ix progId s1,
       Input.parseIxOnly input s = .ok (numAccs, a0, ix, progId) s1 ∧ 8 ≤ ix.len := by
-  unfold LeanMultisig.Program.entrypoint at h
+  unfold LeanMultisig.Program.entrypoint LeanMultisig.Program.entrypointWithInit at h
   dsimp only [bind, SolanaM.bind] at h
   cases hp : Input.parseIxOnly input s with
   | err e st => rw [hp] at h; cases h

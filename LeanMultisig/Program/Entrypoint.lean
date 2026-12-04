@@ -18,8 +18,8 @@ open LeanMultisig.Wire
 
 namespace LeanMultisig.Program
 
-/-- Dispatch incoming Anchor 8-byte instruction discriminator to Squads v4-compatible handlers. -/
-def entrypoint (input : Ptr) : SolanaM Unit := do
+/-- Dispatch incoming Anchor 8-byte instruction discriminator with a parameterized `ProgramConfig` initializer. -/
+def entrypointWithInit (initW0 initW1 initW2 initW3 : UInt64) (input : Ptr) : SolanaM Unit := do
   let (numAccs, a0, ix, progId) ← Input.parseIxOnly input
   SolanaM.require (ix.len ≥ 8) Err.invalidInstructionData
   let disc ← rawLoadU64 ix.ptr
@@ -90,7 +90,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     ConfigIx.multisigSetRentCollector a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixProgramConfigInit then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
-    ProgramConfigIx.programConfigInit a0 progId ix.ptr ix.len
+    ProgramConfigIx.programConfigInitWithKey initW0 initW1 initW2 initW3 a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixProgramConfigSetAuthority then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
     ProgramConfigIx.programConfigSetAuthority a0 progId ix.ptr ix.len
@@ -144,5 +144,15 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     TransactionBufferIx.vaultTransactionCreateFromBuffer a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
+
+/-- Dev/test entrypoint using the checked-in test initializer (`GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB`).
+    Production deployments must use `make release PROGRAM_CONFIG_INIT_KEY=<pubkey>`. -/
+def entrypoint (input : Ptr) : SolanaM Unit :=
+  entrypointWithInit
+    ProgramConfigIx.testInitKeyW0
+    ProgramConfigIx.testInitKeyW1
+    ProgramConfigIx.testInitKeyW2
+    ProgramConfigIx.testInitKeyW3
+    input
 
 end LeanMultisig.Program

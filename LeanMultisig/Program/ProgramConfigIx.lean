@@ -33,11 +33,12 @@ abbrev offFee      : UInt64 := 40
 abbrev offTreasury : UInt64 := 48
 abbrev spaceSize   : UInt64 := 144
 
-/-- Pinned `ProgramConfig` bootstrap initializer pubkey (`GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB`). -/
-abbrev initKeyW0 : UInt64 := 0x0a529ce2636c4aea
-abbrev initKeyW1 : UInt64 := 0xf9c52e137b50f5be
-abbrev initKeyW2 : UInt64 := 0x927bbebeae764795
-abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
+/-- Dev/test `ProgramConfig` bootstrap initializer pubkey (`GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB`).
+    Production/release builds MUST use `make release PROGRAM_CONFIG_INIT_KEY=<pubkey>`. -/
+abbrev testInitKeyW0 : UInt64 := 0x0a529ce2636c4aea
+abbrev testInitKeyW1 : UInt64 := 0xf9c52e137b50f5be
+abbrev testInitKeyW2 : UInt64 := 0x927bbebeae764795
+abbrev testInitKeyW3 : UInt64 := 0x2cd2461469ea1e42
 
 @[noinline] def findProgramConfigBump (expectedKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 160
@@ -83,7 +84,9 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
     Accounts: `program_config` (writable PDA), `initializer` (signer, writable), `system_program`
     Args: `authority: Pubkey`, `multisig_creation_fee: u64`, `treasury: Pubkey`
 -/
-@[noinline] def programConfigInit (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+@[noinline] def programConfigInitWithKey
+    (initW0 initW1 initW2 initW3 : UInt64)
+    (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let pcAcc := a0
   let initializer ← AccountView.nextCursor pcAcc
   let sysProg ← AccountView.nextCursor initializer
@@ -97,7 +100,7 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
   let w1 ← rawLoadU64 (initKeyPtr + 8)
   let w2 ← rawLoadU64 (initKeyPtr + 16)
   let w3 ← rawLoadU64 (initKeyPtr + 24)
-  SolanaM.require (w0 == initKeyW0 && w1 == initKeyW1 && w2 == initKeyW2 && w3 == initKeyW3) Errors.unauthorized
+  SolanaM.require (w0 == initW0 && w1 == initW1 && w2 == initW2 && w3 == initW3) Errors.unauthorized
 
   let curLen ← AccountView.dataLen pcAcc
   SolanaM.require (curLen == 0) Err.accountAlreadyInitialized

@@ -30,6 +30,13 @@ test-geppetto: build/lean_multisig_geppetto.so
 test-core: core
 	LEAN_MULTISIG_SO=build/lean_multisig_core.so cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
 
+release:
+	bash scripts/build-release.sh
+
+test-release:
+	@if [ ! -f build/lean_multisig_release.so ]; then echo "Run make release PROGRAM_CONFIG_INIT_KEY=... first"; exit 1; fi
+	LEAN_MULTISIG_SO=build/lean_multisig_release.so LEAN_MULTISIG_RELEASE_INIT=1 cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
+
 check-effects-boundary:
 	@if grep -rn "sysInvokeSignedC\|accLamportsOffset" LeanMultisig/Program/ LeanMultisig/Geppetto/; then \
 		echo "ERROR: raw CPI or lamport mutation found outside LeanMultisig/Effects/"; \

@@ -113,8 +113,39 @@ fn main() {
     let (program_config, _) = program_config_pda();
     let is_full_build = !so_env.contains("core") && !so_env.contains("geppetto");
     if is_full_build {
-        let pc_init = Keypair::new_from_array([7u8; 32]);
+        let dev_test_init = Keypair::new_from_array([7u8; 32]);
+        let is_release_init = std::env::var("LEAN_MULTISIG_RELEASE_INIT").is_ok();
+        let pc_init = if is_release_init {
+            Keypair::new_from_array([99u8; 32])
+        } else {
+            Keypair::new_from_array([7u8; 32])
+        };
         svm.airdrop(&pc_init.pubkey(), 1_000_000_000).unwrap();
+
+        if is_release_init {
+            svm.airdrop(&dev_test_init.pubkey(), 1_000_000_000).unwrap();
+            let mut test_key_init = Vec::new();
+            test_key_init.extend_from_slice(&disc("global", "program_config_init"));
+            test_key_init.extend_from_slice(creator.pubkey().as_ref());
+            test_key_init.extend_from_slice(&0u64.to_le_bytes());
+            test_key_init.extend_from_slice(treasury.pubkey().as_ref());
+            assert!(send_ix(
+                &mut svm,
+                &dev_test_init,
+                &[&dev_test_init],
+                Instruction {
+                    program_id: SQUADS_V4_PROGRAM_ID,
+                    accounts: vec![
+                        AccountMeta::new(program_config, false),
+                        AccountMeta::new(dev_test_init.pubkey(), true),
+                        AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                    ],
+                    data: test_key_init,
+                },
+            )
+            .is_err());
+            println!("[PASS] Release ELF rejected dev/test ProgramConfig initializer");
+        }
 
         // H4: Unauthorized program_config_init must be rejected
         let mut bad_pc_init = Vec::new();
