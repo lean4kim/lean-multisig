@@ -41,3 +41,10 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Proofs.batchAddTransaction_preserves_bound
 #print axioms LeanMultisig.Model.Proofs.batchExecuteTransaction_preserves_bound
 #print axioms LeanMultisig.Model.Proofs.spendingLimitUse_preserves_bound
+#print axioms LeanMultisig.Model.Refinement.wire_initiate_bit
+#print axioms LeanMultisig.Model.Refinement.wire_vote_bit
+#print axioms LeanMultisig.Model.Refinement.wire_execute_bit
+#print axioms LeanMultisig.Model.Refinement.wire_initiate_or_vote_bit
+#print axioms LeanMultisig.Model.Refinement.wire_status_terminal_iff
+#print axioms LeanMultisig.Model.Refinement.wire_cutoff_eq_model
+#print axioms LeanMultisig.Model.Refinement.wireStaticWritable_spec
