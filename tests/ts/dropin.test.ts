@@ -1119,6 +1119,14 @@ async function main() {
           },
         }
       ),
+    ],
+    "vaultTransactionCreateFromBuffer"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.proposalCreate({
         multisigPda,
         creator: alice.publicKey,
@@ -1130,7 +1138,7 @@ async function main() {
         transactionIndex: txIndex6,
       }),
     ],
-    "vaultTransactionCreateFromBuffer + approve"
+    "proposalCreate + approve (buffer)"
   );
   assert.equal(svm.getAccount(addr(txBufPda)).exists, false, "buffer closed");
 

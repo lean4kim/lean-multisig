@@ -71,6 +71,27 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   SolanaM.require eq Err.invalidSeeds
   return b
 
+@[noinline] private def verifyTxBufPda
+    (expectedKeyPtr multisigKeyPtr creatorKeyPtr : Ptr) (bufIdx : UInt8) (progIdPtr : Ptr) : SolanaM UInt8 := do
+  let buf ← stackAlloc 224
+  rawStoreU64 buf Seeds.tagMultisig
+  rawStoreU64 (buf + 8) tagTxBuf0
+  rawStoreU64 (buf + 16) tagTxBuf1
+  rawStoreU16 (buf + 24) tagTxBuf2
+  rawStoreU8  (buf + 26) bufIdx
+  Seeds.writePdaMarker (buf + 28)
+  let outPtr := buf + 56
+  let slices := buf + 88
+  Seeds.writeShaSlice slices 0 buf 8
+  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
+  Seeds.writeShaSlice slices 2 (buf + 8) 18
+  Seeds.writeShaSlice slices 3 creatorKeyPtr 32
+  Seeds.writeShaSlice slices 4 (buf + 26) 1
+  Seeds.writeShaSlice slices 5 (buf + 27) 1
+  Seeds.writeShaSlice slices 6 progIdPtr 32
+  Seeds.writeShaSlice slices 7 (buf + 28) 21
+  Seeds.findMatchingBumpLoop slices 8 (buf + 27) outPtr expectedKeyPtr 255
+
 @[noinline] private def initTxBufPda
     (sysProg rentPayer bufAcc multisig creator : AccountView)
     (bufIdx : UInt8) (progId : Ptr) (space : UInt64) (bump : UInt8) : SolanaM Unit := do
@@ -106,7 +127,7 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   SolanaM.require (bufLen ≤ finalSize) Errors.finalBufferSizeExceeded
   SolanaM.require (TxBufAcc.offBufData + finalSize ≤ dlen) Err.invalidAccountData
   let bufIdx ← rawLoadU8 (bPtr + TxBufAcc.offBufIdx)
-  let _ ← findTxBufBump (AccountView.keyPtr bufAcc) multisigKeyPtr creatorKeyPtr bufIdx progId
+  let _ ← verifyTxBufPda (AccountView.keyPtr bufAcc) multisigKeyPtr creatorKeyPtr bufIdx progId
 
 /-- `transaction_buffer_create`
     Accounts: `multisig`, `transaction_buffer` (mut PDA), `creator` (signer), `rent_payer` (signer, mut), `system_program`

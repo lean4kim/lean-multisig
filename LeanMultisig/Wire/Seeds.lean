@@ -162,6 +162,31 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
+/-- Fast PDA verification for already-initialized accounts that don't store their bump:
+    loops `b = 255` down to `0` checking `sha256 == expectedKeyPtr` without `isOnCurve`. -/
+@[noinline] def findMatchingBumpLoop
+    (slices : Ptr) (numSlices : UInt64) (bumpPtr outPtr expectedKeyPtr : Ptr) (b : UInt8) : SolanaM UInt8 := do
+  rawStoreU8 bumpPtr b
+  let rc ← sha256 slices numSlices outPtr
+  SolanaM.require (rc == 0) Errors.invalidAccount
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  if eq then
+    return b
+  if h : b == 0 then
+    SolanaM.fail Err.invalidSeeds
+  else
+    findMatchingBumpLoop slices numSlices bumpPtr outPtr expectedKeyPtr (b - 1)
+termination_by b.toNat
+decreasing_by
+  have hne : b ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt8).toNat = 1 := rfl
+  have hpos : 0 < b.toNat := by
+    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (b - 1).toNat < b.toNat
+  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
 /-- Derive canonical Multisig PDA `["multisig", create_key, bump]` and require `expectedKeyPtr` matches. -/
 @[noinline] def findCanonicalMultisigBump
     (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do

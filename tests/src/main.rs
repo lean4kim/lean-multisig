@@ -1423,6 +1423,134 @@ fn main() {
         let vault0_b_after = svm.get_account(&vault0_b).unwrap().lamports;
         assert_eq!(vault0_b_after, vault0_b_before);
         println!("[PASS] C4: spending_limit_use with invalid transfer program rejected & vault unchanged");
+
+        // Deterministic buffered-vault CU regression test (fixed seeds, no random bump variance)
+        let create_key_cu = Keypair::new_from_array([0x42u8; 32]);
+        let m_cu = Keypair::new_from_array([0x43u8; 32]);
+        svm.airdrop(&m_cu.pubkey(), 1_000_000_000).unwrap();
+        let (ms_cu, _) = multisig_pda(&create_key_cu.pubkey());
+        let (vault0_cu, _) = vault_pda(&ms_cu, 0);
+        let mut create_cu = Vec::new();
+        create_cu.extend_from_slice(&disc("global", "multisig_create_v2"));
+        create_cu.push(0); // config_authority = None
+        create_cu.extend_from_slice(&1u16.to_le_bytes()); // threshold = 1
+        create_cu.extend_from_slice(&1u32.to_le_bytes()); // members.len = 1
+        create_cu.extend_from_slice(m_cu.pubkey().as_ref());
+        create_cu.push(7);
+        create_cu.extend_from_slice(&0u32.to_le_bytes());
+        create_cu.push(0);
+        create_cu.push(0);
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &create_key_cu],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(program_config, false),
+                    AccountMeta::new(treasury.pubkey(), false),
+                    AccountMeta::new(ms_cu, false),
+                    AccountMeta::new_readonly(create_key_cu.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: create_cu,
+            },
+        )
+        .expect("multisig_create_v2 CU failed");
+
+        let (tx_buf_cu, _) = Address::find_program_address(
+            &[
+                b"multisig",
+                ms_cu.as_ref(),
+                b"transaction_buffer",
+                m_cu.pubkey().as_ref(),
+                &[0u8],
+            ],
+            &SQUADS_V4_PROGRAM_ID,
+        );
+        let mut buf_msg = Vec::new();
+        buf_msg.push(1);
+        buf_msg.push(1);
+        buf_msg.push(1);
+        buf_msg.push(3);
+        buf_msg.extend_from_slice(vault0_cu.as_ref());
+        buf_msg.extend_from_slice(recipient.pubkey().as_ref());
+        buf_msg.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref());
+        buf_msg.push(1);
+        buf_msg.push(2);
+        buf_msg.push(2);
+        buf_msg.push(0);
+        buf_msg.push(1);
+        let mut st_data = Vec::new();
+        st_data.extend_from_slice(&2u32.to_le_bytes());
+        st_data.extend_from_slice(&1000u64.to_le_bytes());
+        buf_msg.extend_from_slice(&(st_data.len() as u16).to_le_bytes());
+        buf_msg.extend_from_slice(&st_data);
+        buf_msg.push(0);
+
+        let mut h = Sha256::new();
+        h.update(&buf_msg);
+        let msg_hash: [u8; 32] = h.finalize().into();
+
+        let mut tb_create = Vec::new();
+        tb_create.extend_from_slice(&disc("global", "transaction_buffer_create"));
+        tb_create.push(0); // buffer_index
+        tb_create.push(0); // vault_index
+        tb_create.extend_from_slice(&msg_hash);
+        tb_create.extend_from_slice(&(buf_msg.len() as u16).to_le_bytes());
+        tb_create.extend_from_slice(&(buf_msg.len() as u32).to_le_bytes());
+        tb_create.extend_from_slice(&buf_msg);
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m_cu],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(ms_cu, false),
+                    AccountMeta::new(tx_buf_cu, false),
+                    AccountMeta::new_readonly(m_cu.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: tb_create,
+            },
+        )
+        .expect("transaction_buffer_create CU failed");
+
+        let (tx_cu, _) = tx_pda(&ms_cu, 1);
+        let mut vt_from_buf = Vec::new();
+        vt_from_buf.extend_from_slice(&disc("global", "vault_transaction_create_from_buffer"));
+        vt_from_buf.push(0); // vault_index
+        vt_from_buf.push(0); // ephemeral_signers
+        vt_from_buf.extend_from_slice(&6u32.to_le_bytes()); // placeholder 6 zero bytes
+        vt_from_buf.extend_from_slice(&[0u8; 6]);
+        vt_from_buf.push(0); // memo = None
+        let cu_from_buf = send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m_cu],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(ms_cu, false),
+                    AccountMeta::new(tx_cu, false),
+                    AccountMeta::new_readonly(m_cu.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                    AccountMeta::new(tx_buf_cu, false),
+                    AccountMeta::new(m_cu.pubkey(), false),
+                ],
+                data: vt_from_buf,
+            },
+        )
+        .expect("vault_transaction_create_from_buffer CU failed");
+        assert!(
+            cu_from_buf < 1_000_000,
+            "vault_transaction_create_from_buffer exceeded 1M CUs: {cu_from_buf}"
+        );
+        println!("[PASS] Deterministic buffered-vault CU regression ({cu_from_buf} CUs < 1M)");
     }
 
     println!("\nAll Squads v4 drop-in LiteSVM compatibility tests PASSED!");
