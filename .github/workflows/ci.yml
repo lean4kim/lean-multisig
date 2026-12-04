@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install elan & Lean toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build Lean spec & verify zero sorryAx proofs
+        run: |
+          make spec
+          make proofs | tee axioms.log
+          ! grep -q "sorryAx" axioms.log
+
+      - name: Build core and full sBPF binaries
+        run: |
+          make core
+          make
+
+      - name: Run Rust LiteSVM tests
+        run: make test
+
+      - name: Run @sqds/multisig TypeScript drop-in tests
+        run: |
+          npm --prefix tests/ts ci
+          make test-ts
+
+      - name: Run 260-step differential fuzzer
+        run: make diff-fuzz
