@@ -1,0 +1,32 @@
+/-
+  LeanMultisig.Wire.Discriminators
+  Exact Anchor 8-byte little-endian discriminators (`sha256(prefix ++ ":" ++ name)[0..8]`)
+  matching `Squads-Protocol/v4`.
+-/
+namespace LeanMultisig.Wire.Discriminators
+
+/-! ### Account Discriminators (`account:<Name>`) -/
+
+abbrev accMultisig          : UInt64 := 0xec4fa144ba7974e0
+abbrev accProposal          : UInt64 := 0x21358874bbbd5e1a
+abbrev accConfigTransaction : UInt64 := 0x708b8b712304085e
+abbrev accVaultTransaction  : UInt64 := 0xcfa20e5164a2faa8
+abbrev accProgramConfig     : UInt64 := 0x3f8c9590e75ad2c4
+
+/-! ### Instruction Discriminators (`global:<ix_name>`) -/
+
+abbrev ixMultisigCreateV2               : UInt64 := 0xe98bf5285dc7dd32
+abbrev ixProposalCreate                 : UInt64 := 0x9f4f6c1ee0493cdc
+abbrev ixProposalActivate               : UInt64 := 0x6a331b9af85c220b
+abbrev ixProposalApprove                : UInt64 := 0xf82ad8bc88a42590
+abbrev ixProposalReject                 : UInt64 := 0x87f66ae69c863ef3
+abbrev ixProposalCancel                 : UInt64 := 0xcb54a326ed7f2a1b
+abbrev ixProposalCancelV2               : UInt64 := 0xf7108bdc3dc229cd
+abbrev ixConfigTransactionCreate        : UInt64 := 0x27514b89e457ec9b
+abbrev ixConfigTransactionExecute       : UInt64 := 0x28248cfcbdf49272
+abbrev ixVaultTransactionCreate         : UInt64 := 0xd3dae2d0a84efa30
+abbrev ixVaultTransactionExecute        : UInt64 := 0xab19a49957a108c2
+abbrev ixConfigTransactionAccountsClose : UInt64 := 0xbabb70973554cb50
+abbrev ixVaultTransactionAccountsClose  : UInt64 := 0xa5aa2302b0bb47c4
+
+end LeanMultisig.Wire.Discriminators
