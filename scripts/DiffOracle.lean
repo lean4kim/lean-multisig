@@ -12,7 +12,7 @@ open LeanMultisig.Model
 private def nextRng (s : UInt64) : UInt64 :=
   s * 6364136223846793005 + 1442695040888963407
 
-private def actorKey (i : Nat) : Pubkey := i
+private def actorKey (i : Nat) : Pubkey := i + 1
 
 private inductive TxKind where
   | cfg (actions : List ConfigAction)
@@ -221,6 +221,166 @@ private def runSteps (n : Nat) (st : SimState) : IO Unit := do
       let st' ← stepOnce st
       runSteps k st'
 
+private structure CtrlState where
+  ms         : Multisig
+  batches    : List (Nat × Nat × Batch) -- (batchIdx, creatorIdx, Batch)
+  proposals  : List (Nat × Proposal)
+  slActive   : Bool
+  sl         : SpendingLimit
+  now        : Nat
+  rng        : UInt64
+
+private def formatCtrlSnapshot (st : CtrlState) (txIdx : Nat) (ok : Bool) : String :=
+  let okStr := if ok then "1" else "0"
+  let (pSt, pApp, pRej, pCan) :=
+    match findProp? st.proposals txIdx with
+    | some p => (toString (statusCode p.status), toString p.approved.length, toString p.rejected.length, toString p.cancelled.length)
+    | none   => ("255", "0", "0", "0")
+  s!"{okStr} {st.ms.threshold} {st.ms.timeLock} {st.ms.transactionIndex} {st.ms.staleTransactionIndex} {st.ms.members.length} {pSt} {pApp} {pRej} {pCan}"
+
+private def stepCtrlOnce (st : CtrlState) : IO CtrlState := do
+  let r1 := nextRng st.rng
+  let op := (r1 >>> 32).toNat % 9
+  let r2 := nextRng r1
+  let actorIdx := (r2 >>> 32).toNat % 5
+  let actor := actorKey actorIdx
+  let r3 := nextRng r2
+  let maxTx := st.ms.transactionIndex
+  let pickTx := if maxTx == 0 then 0 else ((r3 >>> 32).toNat % maxTx) + 1
+  let r4 := nextRng r3
+  let arg := (r4 >>> 32).toNat
+
+  match op with
+  | 0 =>
+      let newT := (arg % 4) + 1
+      let (st', ok) :=
+        match controlledConfigAction st.ms actor (.changeThreshold newT) with
+        | .ok ms' => ({ st with ms := ms', rng := r4 }, true)
+        | .error _ => ({ st with rng := r4 }, false)
+      IO.println s!"CTRL_THRESH {actorIdx} {newT} | {formatCtrlSnapshot st' 0 ok}"
+      return st'
+  | 1 =>
+      let newTL := arg % 3
+      let (st', ok) :=
+        match controlledConfigAction st.ms actor (.setTimeLock newTL) with
+        | .ok ms' => ({ st with ms := ms', rng := r4 }, true)
+        | .error _ => ({ st with rng := r4 }, false)
+      IO.println s!"CTRL_TIMELOCK {actorIdx} {newTL} | {formatCtrlSnapshot st' 0 ok}"
+      return st'
+  | 2 =>
+      let canCreate := st.ms.isMember actor && st.ms.memberHasPermission actor .initiate
+      let (st', ok) :=
+        if canCreate then
+          let newIdx := st.ms.transactionIndex + 1
+          let ms' := { st.ms with transactionIndex := newIdx }
+          ({ st with ms := ms', batches := (newIdx, actorIdx, { size := 0, executedTransactionIndex := 0 }) :: st.batches, rng := r4 }, true)
+        else ({ st with rng := r4 }, false)
+      IO.println s!"BATCH_CREATE {actorIdx} 0 | {formatCtrlSnapshot st' st'.ms.transactionIndex ok}"
+      return st'
+  | 3 =>
+      let draft := (arg % 2) == 0
+      let txIdx := pickTx
+      let already := (findProp? st.proposals txIdx).isSome
+      let (st', ok) :=
+        if txIdx == 0 || already then ({ st with rng := r4 }, false)
+        else
+          match proposalCreate st.ms (actorKey 99) actor txIdx draft (Int.ofNat st.now) with
+          | .ok p => ({ st with proposals := upsertProp st.proposals txIdx p, rng := r4 }, true)
+          | .error _ => ({ st with rng := r4 }, false)
+      IO.println s!"PROP_CREATE {actorIdx} {txIdx} {if draft then 1 else 0} | {formatCtrlSnapshot st' txIdx ok}"
+      return st'
+  | 4 =>
+      let txIdx := pickTx
+      let (st', ok) :=
+        match st.batches.find? (fun b => b.1 == txIdx), findProp? st.proposals txIdx with
+        | some (_, creatorIdx, b), some p =>
+            if actorIdx != creatorIdx || !(st.ms.isMember actor && st.ms.memberHasPermission actor .initiate) then
+              ({ st with rng := r4 }, false)
+            else
+              match batchAddTransaction b p with
+              | .ok b' =>
+                  let batches' := (txIdx, creatorIdx, b') :: st.batches.filter (fun x => x.1 != txIdx)
+                  ({ st with batches := batches', rng := r4 }, true)
+              | .error _ => ({ st with rng := r4 }, false)
+        | _, _ => ({ st with rng := r4 }, false)
+      IO.println s!"BATCH_ADD {actorIdx} {txIdx} | {formatCtrlSnapshot st' txIdx ok}"
+      return st'
+  | 5 =>
+      let txIdx := pickTx
+      let (st', ok) :=
+        match findProp? st.proposals txIdx with
+        | none => ({ st with rng := r4 }, false)
+        | some p =>
+            match proposalActivate st.ms p actor (Int.ofNat st.now) with
+            | .ok p' => ({ st with proposals := upsertProp st.proposals txIdx p', rng := r4 }, true)
+            | .error _ => ({ st with rng := r4 }, false)
+      IO.println s!"PROP_ACTIVATE {actorIdx} {txIdx} | {formatCtrlSnapshot st' txIdx ok}"
+      return st'
+  | 6 =>
+      let txIdx := pickTx
+      let (st', ok) :=
+        match findProp? st.proposals txIdx with
+        | none => ({ st with rng := r4 }, false)
+        | some p =>
+            match proposalApprove st.ms p actor (Int.ofNat st.now) with
+            | .ok p' => ({ st with proposals := upsertProp st.proposals txIdx p', rng := r4 }, true)
+            | .error _ => ({ st with rng := r4 }, false)
+      IO.println s!"PROP_APPROVE {actorIdx} {txIdx} | {formatCtrlSnapshot st' txIdx ok}"
+      return st'
+  | 7 =>
+      let dt := arg % 3
+      let now' := st.now + dt
+      let txIdx := pickTx
+      let (st', ok) :=
+        match st.batches.find? (fun b => b.1 == txIdx), findProp? st.proposals txIdx with
+        | some (_, creatorIdx, b), some p =>
+            if !(st.ms.isMember actor && st.ms.memberHasPermission actor .execute) then
+              ({ st with now := now', rng := r4 }, false)
+            else
+              match p.status with
+              | .approved appTs =>
+                  if Int.ofNat now' - appTs < Int.ofNat st.ms.timeLock then
+                    ({ st with now := now', rng := r4 }, false)
+                  else
+                    match batchExecuteTransaction b with
+                    | .ok (b', done) =>
+                        let p' := if done then { p with status := .executed (Int.ofNat now') } else p
+                        let batches' := (txIdx, creatorIdx, b') :: st.batches.filter (fun x => x.1 != txIdx)
+                        ({ st with now := now', batches := batches', proposals := upsertProp st.proposals txIdx p', rng := r4 }, true)
+                    | .error _ => ({ st with now := now', rng := r4 }, false)
+              | _ => ({ st with now := now', rng := r4 }, false)
+        | _, _ => ({ st with now := now', rng := r4 }, false)
+      IO.println s!"BATCH_EXEC {dt} {actorIdx} {txIdx} | {formatCtrlSnapshot st' txIdx ok}"
+      return st'
+  | _ =>
+      if !st.slActive then
+        let amt := ((arg % 3) + 1) * 1000000
+        let ok := actorIdx == 0
+        let st' :=
+          if ok then { st with slActive := true, sl := { amount := amt, remainingAmount := amt, periodSeconds := 86400, lastReset := st.now }, rng := r4 }
+          else { st with rng := r4 }
+        IO.println s!"SL_ADD {actorIdx} {amt} | {formatCtrlSnapshot st' 0 ok}"
+        return st'
+      else
+        let dt := if (arg % 4) == 0 then 86401 else 1
+        let now' := st.now + dt
+        let useAmt := ((arg % 3) + 1) * 500000
+        let (st', ok) :=
+          if actorIdx != 1 then ({ st with now := now', rng := r4 }, false)
+          else
+            match spendingLimitUse st.sl useAmt now' with
+            | .ok sl' => ({ st with now := now', sl := sl', rng := r4 }, true)
+            | .error _ => ({ st with now := now', rng := r4 }, false)
+        IO.println s!"SL_USE {dt} {actorIdx} {useAmt} | {formatCtrlSnapshot st' 0 ok}"
+        return st'
+
+private def runCtrlSteps (n : Nat) (st : CtrlState) : IO Unit := do
+  match n with
+  | 0 => return ()
+  | k + 1 =>
+      let st' ← stepCtrlOnce st
+      runCtrlSteps k st'
+
 def main : IO Unit := do
   let initMembers : List Member := [
     { key := actorKey 0, permissions := { mask := 7 } },
@@ -236,6 +396,20 @@ def main : IO Unit := do
           ms := ms,
           txs := [],
           proposals := [],
+          now := 1000,
+          rng := UInt64.ofNat seed
+        }
+  for seed in [606, 707] do
+    match multisigCreate (actorKey 99) (actorKey 0) 2 0 none initMembers with
+    | .error _ => throw <| IO.userError "init ctrl failed"
+    | .ok ms =>
+        IO.println s!"NEW_CTRL_RUN {seed}"
+        runCtrlSteps 30 {
+          ms := { ms with configAuthority := actorKey 0 },
+          batches := [],
+          proposals := [],
+          slActive := false,
+          sl := { amount := 0, remainingAmount := 0, periodSeconds := 86400, lastReset := 1000 },
           now := 1000,
           rng := UInt64.ofNat seed
         }

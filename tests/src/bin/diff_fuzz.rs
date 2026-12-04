@@ -51,6 +51,32 @@ fn tx_pda(multisig: &Address, tx_index: u64) -> (Address, u8) {
     )
 }
 
+fn batch_tx_pda(multisig: &Address, batch_idx: u64, tx_sub_idx: u32) -> (Address, u8) {
+    Address::find_program_address(
+        &[
+            b"multisig",
+            multisig.as_ref(),
+            b"transaction",
+            &batch_idx.to_le_bytes(),
+            b"batch_transaction",
+            &tx_sub_idx.to_le_bytes(),
+        ],
+        &SQUADS_V4_PROGRAM_ID,
+    )
+}
+
+fn spending_limit_pda(multisig: &Address, create_key: &Address) -> (Address, u8) {
+    Address::find_program_address(
+        &[
+            b"multisig",
+            multisig.as_ref(),
+            b"spending_limit",
+            create_key.as_ref(),
+        ],
+        &SQUADS_V4_PROGRAM_ID,
+    )
+}
+
 fn proposal_pda(multisig: &Address, tx_index: u64) -> (Address, u8) {
     Address::find_program_address(
         &[
@@ -104,11 +130,14 @@ struct RunEnv {
     vault0: Address,
     recipient: Address,
     tx_kinds: HashMap<u64, bool>, // true = config, false = vault
+    batch_sizes: HashMap<u64, u32>,
+    batch_execs: HashMap<u64, u32>,
+    sl_create_key: Address,
     now: i64,
 }
 
 impl RunEnv {
-    fn new(so_bytes: &[u8]) -> Self {
+    fn new(so_bytes: &[u8], controlled: bool) -> Self {
         let mut svm = LiteSVM::new();
         svm.add_program(SQUADS_V4_PROGRAM_ID, so_bytes)
             .expect("failed to load lean_multisig.so");
@@ -157,7 +186,12 @@ impl RunEnv {
 
         let mut ix_data = Vec::new();
         ix_data.extend_from_slice(&disc("global", "multisig_create_v2"));
-        ix_data.push(0); // config_authority = None (autonomous)
+        if controlled {
+            ix_data.push(1);
+            ix_data.extend_from_slice(actors[0].pubkey().as_ref());
+        } else {
+            ix_data.push(0); // config_authority = None (autonomous)
+        }
         ix_data.extend_from_slice(&2u16.to_le_bytes()); // threshold = 2
         ix_data.extend_from_slice(&(init_members.len() as u32).to_le_bytes());
         for (pk, mask) in &init_members {
@@ -194,6 +228,9 @@ impl RunEnv {
             vault0,
             recipient: recipient.pubkey(),
             tx_kinds: HashMap::new(),
+            batch_sizes: HashMap::new(),
+            batch_execs: HashMap::new(),
+            sl_create_key: Keypair::new().pubkey(),
             now: 1000,
         }
     }
@@ -271,7 +308,12 @@ fn main() {
             continue;
         }
         if line.starts_with("NEW_RUN") {
-            env = Some(RunEnv::new(&so_bytes));
+            env = Some(RunEnv::new(&so_bytes, false));
+            runs += 1;
+            continue;
+        }
+        if line.starts_with("NEW_CTRL_RUN") {
+            env = Some(RunEnv::new(&so_bytes, true));
             runs += 1;
             continue;
         }
@@ -505,6 +547,238 @@ fn main() {
                     )
                 };
                 env.verify_snapshot(step_id, line, tx_idx, &res, &exp);
+            }
+            "CTRL_THRESH" => {
+                let actor_idx: usize = cmd[1].parse().unwrap();
+                let new_t: u16 = cmd[2].parse().unwrap();
+                let mut data = disc("global", "multisig_change_threshold").to_vec();
+                data.extend_from_slice(&new_t.to_le_bytes());
+                data.push(0); // memo = None
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new(env.multisig, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                        ],
+                        data,
+                    },
+                );
+                env.verify_snapshot(step_id, line, 0, &res, &exp);
+            }
+            "CTRL_TIMELOCK" => {
+                let actor_idx: usize = cmd[1].parse().unwrap();
+                let new_tl: u32 = cmd[2].parse().unwrap();
+                let mut data = disc("global", "multisig_set_time_lock").to_vec();
+                data.extend_from_slice(&new_tl.to_le_bytes());
+                data.push(0); // memo = None
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new(env.multisig, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                        ],
+                        data,
+                    },
+                );
+                env.verify_snapshot(step_id, line, 0, &res, &exp);
+            }
+            "BATCH_CREATE" => {
+                let actor_idx: usize = cmd[1].parse().unwrap();
+                let next_idx = env.next_tx_idx();
+                let (batch_acc, _) = tx_pda(&env.multisig, next_idx);
+                let mut data = disc("global", "batch_create").to_vec();
+                data.push(0); // vault_index = 0
+                data.push(0); // memo = None
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new(env.multisig, false),
+                            AccountMeta::new(batch_acc, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                        ],
+                        data,
+                    },
+                );
+                if res.is_ok() {
+                    env.batch_sizes.insert(next_idx, 0);
+                    env.batch_execs.insert(next_idx, 0);
+                }
+                let cur_idx = if res.is_ok() { next_idx } else { next_idx - 1 };
+                env.verify_snapshot(step_id, line, cur_idx, &res, &exp);
+            }
+            "BATCH_ADD" => {
+                let actor_idx: usize = cmd[1].parse().unwrap();
+                let batch_idx: u64 = cmd[2].parse().unwrap();
+                let (batch_acc, _) = tx_pda(&env.multisig, batch_idx);
+                let (prop_acc, _) = proposal_pda(&env.multisig, batch_idx);
+                let next_sub = env.batch_sizes.get(&batch_idx).copied().unwrap_or(0) + 1;
+                let (btx_acc, _) = batch_tx_pda(&env.multisig, batch_idx, next_sub);
+
+                let mut vt_msg = Vec::new();
+                vt_msg.push(1); vt_msg.push(1); vt_msg.push(1); vt_msg.push(3);
+                vt_msg.extend_from_slice(env.vault0.as_ref());
+                vt_msg.extend_from_slice(env.recipient.as_ref());
+                vt_msg.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref());
+                vt_msg.push(1); vt_msg.push(2); vt_msg.push(2); vt_msg.push(0); vt_msg.push(1);
+                let mut sys_data = Vec::new();
+                sys_data.extend_from_slice(&2u32.to_le_bytes());
+                sys_data.extend_from_slice(&100_000u64.to_le_bytes());
+                vt_msg.extend_from_slice(&(sys_data.len() as u16).to_le_bytes());
+                vt_msg.extend_from_slice(&sys_data);
+                vt_msg.push(0);
+
+                let mut data = disc("global", "batch_add_transaction").to_vec();
+                data.push(0); // ephemeral_signers = 0
+                data.extend_from_slice(&(vt_msg.len() as u32).to_le_bytes());
+                data.extend_from_slice(&vt_msg);
+
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new_readonly(env.multisig, false),
+                            AccountMeta::new_readonly(prop_acc, false),
+                            AccountMeta::new(batch_acc, false),
+                            AccountMeta::new(btx_acc, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                        ],
+                        data,
+                    },
+                );
+                if res.is_ok() {
+                    env.batch_sizes.insert(batch_idx, next_sub);
+                }
+                env.verify_snapshot(step_id, line, batch_idx, &res, &exp);
+            }
+            "BATCH_EXEC" => {
+                let dt: i64 = cmd[1].parse().unwrap();
+                let actor_idx: usize = cmd[2].parse().unwrap();
+                let batch_idx: u64 = cmd[3].parse().unwrap();
+                env.now += dt;
+                let mut clock = env.svm.get_sysvar::<Clock>();
+                clock.unix_timestamp = env.now;
+                env.svm.set_sysvar(&clock);
+
+                let (batch_acc, _) = tx_pda(&env.multisig, batch_idx);
+                let (prop_acc, _) = proposal_pda(&env.multisig, batch_idx);
+                let next_exec = env.batch_execs.get(&batch_idx).copied().unwrap_or(0) + 1;
+                let (btx_acc, _) = batch_tx_pda(&env.multisig, batch_idx, next_exec);
+
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new_readonly(env.multisig, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new(prop_acc, false),
+                            AccountMeta::new(batch_acc, false),
+                            AccountMeta::new_readonly(btx_acc, false),
+                            AccountMeta::new(env.vault0, false),
+                            AccountMeta::new(env.recipient, false),
+                            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                        ],
+                        data: disc("global", "batch_execute_transaction").to_vec(),
+                    },
+                );
+                if res.is_ok() {
+                    env.batch_execs.insert(batch_idx, next_exec);
+                }
+                env.verify_snapshot(step_id, line, batch_idx, &res, &exp);
+            }
+            "SL_ADD" => {
+                let actor_idx: usize = cmd[1].parse().unwrap();
+                let amt: u64 = cmd[2].parse().unwrap();
+                let (sl_acc, _) = spending_limit_pda(&env.multisig, &env.sl_create_key);
+                let mut data = disc("global", "multisig_add_spending_limit").to_vec();
+                data.extend_from_slice(env.sl_create_key.as_ref());
+                data.push(0); // vault_index = 0
+                data.extend_from_slice(&[0u8; 32]); // SOL
+                data.extend_from_slice(&amt.to_le_bytes());
+                data.push(1); // Period::Day
+                data.extend_from_slice(&1u32.to_le_bytes()); // members.len = 1
+                data.extend_from_slice(env.actors[1].pubkey().as_ref());
+                data.extend_from_slice(&1u32.to_le_bytes()); // destinations.len = 1
+                data.extend_from_slice(env.recipient.as_ref());
+                data.push(0); // memo = None
+
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new_readonly(env.multisig, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new(sl_acc, false),
+                            AccountMeta::new(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                        ],
+                        data,
+                    },
+                );
+                env.verify_snapshot(step_id, line, 0, &res, &exp);
+            }
+            "SL_USE" => {
+                let dt: i64 = cmd[1].parse().unwrap();
+                let actor_idx: usize = cmd[2].parse().unwrap();
+                let use_amt: u64 = cmd[3].parse().unwrap();
+                env.now += dt;
+                let mut clock = env.svm.get_sysvar::<Clock>();
+                clock.unix_timestamp = env.now;
+                env.svm.set_sysvar(&clock);
+                env.svm.expire_blockhash();
+
+                let (sl_acc, _) = spending_limit_pda(&env.multisig, &env.sl_create_key);
+                let mut data = disc("global", "spending_limit_use").to_vec();
+                data.extend_from_slice(&use_amt.to_le_bytes());
+                data.push(9); // SOL decimals
+                data.push(0); // memo = None
+
+                let res = send_ix(
+                    &mut env.svm,
+                    &env.actors[actor_idx],
+                    &[],
+                    Instruction {
+                        program_id: SQUADS_V4_PROGRAM_ID,
+                        accounts: vec![
+                            AccountMeta::new_readonly(env.multisig, false),
+                            AccountMeta::new_readonly(env.actors[actor_idx].pubkey(), true),
+                            AccountMeta::new(sl_acc, false),
+                            AccountMeta::new(env.vault0, false),
+                            AccountMeta::new(env.recipient, false),
+                            AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                            AccountMeta::new_readonly(SQUADS_V4_PROGRAM_ID, false),
+                            AccountMeta::new_readonly(SQUADS_V4_PROGRAM_ID, false),
+                            AccountMeta::new_readonly(SQUADS_V4_PROGRAM_ID, false),
+                            AccountMeta::new_readonly(SQUADS_V4_PROGRAM_ID, false),
+                        ],
+                        data,
+                    },
+                );
+                env.verify_snapshot(step_id, line, 0, &res, &exp);
             }
             other => panic!("unknown op {other}"),
         }
