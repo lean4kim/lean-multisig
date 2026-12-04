@@ -211,7 +211,9 @@ decreasing_by
   let membersSrcPtr := ixPtr + off3
   let off4 := off3 + membersBytes
   let (timeLock, off5) ← Borsh.readU32 ixPtr ixLen off4
-  let (hasRc, rcPtr, _off6) ← Borsh.readOptionPubkey ixPtr ixLen off5
+  let (hasRc, rcPtr, off6) ← Borsh.readOptionPubkey ixPtr ixLen off5
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off6
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
 
   let tmp ← stackAlloc 33
   -- Derive canonical bump for `multisig` PDA
@@ -347,6 +349,8 @@ decreasing_by
   -- Note: `memo` follows `actions` in ix data; we store raw `actions` bytes `[8 .. actionsEnd]`.
   -- For Phase 3 Core, compute `actionsEnd` by scanning actions (or if no memo, `ixLen`).
   let actionsEnd ← scanActionsEnd ixPtr ixLen 12 actionsLen.toUInt64
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen actionsEnd
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let actionsByteLen := actionsEnd - 8 -- includes 4B len + action payloads
 
   let curTxIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
@@ -777,6 +781,8 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
   let tmp ← stackAlloc 33
   let (multisig, msBumpOff) ← validateControlledAuth a0 progId
   SolanaM.require (8 + 33 ≤ ixLen) Err.borshIoError
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (8 + 33)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   let memCount ← rawLoadU32 (msPtr + MultisigAcc.membersLenOff msBumpOff)
   let membersBase := msPtr + MultisigAcc.membersDataOff msBumpOff
@@ -804,6 +810,8 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
   let tmp ← stackAlloc 33
   let (multisig, msBumpOff) ← validateControlledAuth a0 progId
   SolanaM.require (8 + 32 ≤ ixLen) Err.borshIoError
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (8 + 32)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   let (found, idx, _) ← MultisigAcc.findMember multisig msBumpOff (ixPtr + 8)
   SolanaM.require found Errors.notAMember
@@ -822,7 +830,9 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
 @[noinline] def multisigChangeThreshold (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let tmp ← stackAlloc 33
   let (multisig, msBumpOff) ← validateControlledAuth a0 progId
-  let (newTh, _) ← Borsh.readU16 ixPtr ixLen 8
+  let (newTh, off1) ← Borsh.readU16 ixPtr ixLen 8
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off1
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   rawStoreU16 (msPtr + MultisigAcc.offThreshold) newTh
   let curIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
@@ -833,7 +843,9 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
 @[noinline] def multisigSetTimeLock (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let tmp ← stackAlloc 33
   let (multisig, msBumpOff) ← validateControlledAuth a0 progId
-  let (newTl, _) ← Borsh.readU32 ixPtr ixLen 8
+  let (newTl, off1) ← Borsh.readU32 ixPtr ixLen 8
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off1
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   rawStoreU32 (msPtr + MultisigAcc.offTimeLock) newTl
   let curIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
@@ -844,6 +856,8 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
 @[noinline] def multisigSetConfigAuthority (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let (multisig, _) ← validateControlledAuth a0 progId
   SolanaM.require (8 + 32 ≤ ixLen) Err.borshIoError
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (8 + 32)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   pubkeyCopy (msPtr + MultisigAcc.offConfigAuthority) (ixPtr + 8)
   let curIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
@@ -851,7 +865,9 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
 
 @[noinline] def multisigSetRentCollector (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let (multisig, _) ← validateControlledAuth a0 progId
-  let (hasRc, rcPtr, _) ← Borsh.readOptionPubkey ixPtr ixLen 8
+  let (hasRc, rcPtr, off1) ← Borsh.readOptionPubkey ixPtr ixLen 8
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off1
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   setRentCollectorInPlace multisig hasRc rcPtr
 
 end LeanMultisig.Geppetto.ConfigIx

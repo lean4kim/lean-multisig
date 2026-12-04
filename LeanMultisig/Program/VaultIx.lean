@@ -309,6 +309,8 @@ decreasing_by
   SolanaM.require (ephemSigners ≤ 4) Errors.invalidInstructionArgs
   let (msgLen, off3) ← Borsh.readU32 ixPtr ixLen off2
   SolanaM.require (off3 + msgLen.toUInt64 ≤ ixLen) Err.borshIoError
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (off3 + msgLen.toUInt64)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let msgPtr := ixPtr + off3
   let vaultMsgSize ← measureVaultTxMsg msgPtr msgLen.toUInt64
 

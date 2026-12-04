@@ -235,6 +235,8 @@ decreasing_by
   let destLen := destLenU32.toUInt64
   let destBytes := destLen * 32
   SolanaM.require (off7 + destBytes ≤ ixLen) Err.borshIoError
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (off7 + destBytes)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
 
   let slBump ← findSpendingLimitBump (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) createKeyPtr progId
   let space : UInt64 := SpendingAcc.offMembers + memBytes + 4 + destBytes
@@ -372,7 +374,9 @@ decreasing_by
     SolanaM.require okDest Errors.invalidDestination
 
   let (useAmount, off1) ← Borsh.readU64 ixPtr ixLen 8
-  let (decimals, _) ← Borsh.readU8 ixPtr ixLen off1
+  let (decimals, off2) ← Borsh.readU8 ixPtr ixLen off1
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off2
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
 
   let now ← getClockTimestamp
   let period ← rawLoadU8 (slPtr + SpendingAcc.offPeriod)

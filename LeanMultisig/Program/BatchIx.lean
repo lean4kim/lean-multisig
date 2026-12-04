@@ -160,7 +160,9 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   SolanaM.require isMem Errors.notAMember
   SolanaM.require ((mask &&& 1) != 0) Errors.unauthorized
 
-  let (vaultIndex, _) ← Borsh.readU8 ixPtr ixLen 8
+  let (vaultIndex, off1) ← Borsh.readU8 ixPtr ixLen 8
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen off1
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
   let curTxIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
   let newTxIdx := curTxIdx + 1
   rawStoreU64 (msPtr + MultisigAcc.offTxIndex) newTxIdx
@@ -227,7 +229,7 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   let (ephemSigners, off1) ← Borsh.readU8 ixPtr ixLen 8
   SolanaM.require (ephemSigners ≤ 4) Errors.invalidInstructionArgs
   let (msgLen, off2) ← Borsh.readU32 ixPtr ixLen off1
-  SolanaM.require (off2 + msgLen.toUInt64 ≤ ixLen) Err.borshIoError
+  SolanaM.require (off2 + msgLen.toUInt64 == ixLen) Err.borshIoError
   let msgPtr := ixPtr + off2
   let vaultMsgSize ← measureVaultTxMsg msgPtr msgLen.toUInt64
 

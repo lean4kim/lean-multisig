@@ -136,7 +136,7 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   let (initLenU32, off5) ← Borsh.readU32 ixPtr ixLen off4
   let initLen := initLenU32.toUInt64
   SolanaM.require (initLen ≤ finalSize) Errors.finalBufferSizeExceeded
-  SolanaM.require (off5 + initLen ≤ ixLen) Err.borshIoError
+  SolanaM.require (off5 + initLen == ixLen) Err.borshIoError
 
   let bump ← findTxBufBump (AccountView.keyPtr bufAcc) (AccountView.keyPtr multisig) (AccountView.keyPtr creator) bufIdx progId
   let space := TxBufAcc.offBufData + finalSize
@@ -185,7 +185,7 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
 
   let (extLenU32, off1) ← Borsh.readU32 ixPtr ixLen 8
   let extLen := extLenU32.toUInt64
-  SolanaM.require (off1 + extLen ≤ ixLen) Err.borshIoError
+  SolanaM.require (off1 + extLen == ixLen) Err.borshIoError
   SolanaM.require (extLen ≤ finalSize - curBufLen) Errors.finalBufferSizeExceeded
 
   copyFwd (bPtr + TxBufAcc.offBufData + curBufLen) (ixPtr + off1) extLen 0
@@ -257,6 +257,8 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   let ph0 ← rawLoadU32 (ixPtr + off3)
   let ph1 ← rawLoadU16 (ixPtr + off3 + 4)
   SolanaM.require (ph0 == 0 && ph1 == 0) Errors.invalidInstructionArgs
+  let offEnd ← Borsh.skipOptionString ixPtr ixLen (off3 + 6)
+  SolanaM.require (offEnd == ixLen) Err.borshIoError
 
   requireValidTxBuf bufAcc (AccountView.keyPtr multisig) (AccountView.keyPtr creator) progId
   let bPtr := AccountView.dataPtr bufAcc

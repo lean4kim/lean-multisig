@@ -67,7 +67,8 @@ open LeanMultisig.Program.Helpers
   let msBumpOff ← MultisigAcc.validateAndBumpOff multisig progId
   let msPtr := AccountView.dataPtr multisig
   let (txIdx, off1) ← Borsh.readU64 ixPtr ixLen 8
-  let (draftByte, _) ← Borsh.readU8 ixPtr ixLen off1
+  let (isDraft, off2) ← Borsh.readBool ixPtr ixLen off1
+  SolanaM.require (off2 == ixLen) Err.borshIoError
 
   let maxTxIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
@@ -94,7 +95,7 @@ open LeanMultisig.Program.Helpers
   rawStoreU64 (pPtr + ProposalAcc.offDisc) Discriminators.accProposal
   pubkeyCopy (pPtr + ProposalAcc.offMultisig) (AccountView.keyPtr multisig)
   rawStoreU64 (pPtr + ProposalAcc.offTxIndex) txIdx
-  let statusByte : UInt8 := if draftByte != 0 then ProposalAcc.statusDraft else ProposalAcc.statusActive
+  let statusByte : UInt8 := if isDraft then ProposalAcc.statusDraft else ProposalAcc.statusActive
   rawStoreU8  (pPtr + ProposalAcc.offStatus) statusByte
   rawStoreU64 (pPtr + ProposalAcc.offTs) now
   rawStoreU8  (pPtr + 57) propBump

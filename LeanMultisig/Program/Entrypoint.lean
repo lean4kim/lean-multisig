@@ -31,33 +31,44 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     ProposalIx.proposalCreate a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixProposalActivate then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     ProposalIx.proposalActivate a0 progId
   else if disc == Discriminators.ixProposalApprove then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ix.ptr ix.len 8
+    SolanaM.require (offEnd == ix.len) Err.borshIoError
     ProposalIx.proposalApprove a0 progId
   else if disc == Discriminators.ixProposalReject then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ix.ptr ix.len 8
+    SolanaM.require (offEnd == ix.len) Err.borshIoError
     ProposalIx.proposalReject a0 progId
   else if disc == Discriminators.ixProposalCancel || disc == Discriminators.ixProposalCancelV2 then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ix.ptr ix.len 8
+    SolanaM.require (offEnd == ix.len) Err.borshIoError
     ProposalIx.proposalCancel a0 progId
   else if disc == Discriminators.ixConfigTransactionCreate then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     ConfigIx.configTransactionCreate a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixConfigTransactionExecute then
     SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     ConfigIx.configTransactionExecute input a0 progId
   else if disc == Discriminators.ixVaultTransactionCreate then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     VaultIx.vaultTransactionCreate a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixVaultTransactionExecute then
     SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     VaultIx.vaultTransactionExecute input a0 progId
   else if disc == Discriminators.ixConfigTransactionAccountsClose then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     ConfigIx.configTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixVaultTransactionAccountsClose then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     VaultIx.vaultTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixMultisigAddMember then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
@@ -97,18 +108,23 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     BatchIx.batchAddTransaction a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixBatchExecuteTransaction then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     BatchIx.batchExecuteTransaction input a0 progId
   else if disc == Discriminators.ixVaultBatchTxAccountClose then
     SolanaM.require (numAccs ≥ 6) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     BatchIx.vaultBatchTransactionAccountClose a0 progId
   else if disc == Discriminators.ixBatchAccountsClose then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     BatchIx.batchAccountsClose a0 progId
   else if disc == Discriminators.ixMultisigAddSpendingLimit then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     SpendingLimitIx.multisigAddSpendingLimit a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixMultisigRemoveSpendingLimit then
     SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ix.ptr ix.len 8
+    SolanaM.require (offEnd == ix.len) Err.borshIoError
     SpendingLimitIx.multisigRemoveSpendingLimit a0 progId
   else if disc == Discriminators.ixSpendingLimitUse then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
@@ -121,6 +137,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     TransactionBufferIx.transactionBufferExtend a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixTransactionBufferClose then
     SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    SolanaM.require (ix.len == 8) Err.borshIoError
     TransactionBufferIx.transactionBufferClose a0 progId
   else if disc == Discriminators.ixVaultTxCreateFromBuffer then
     SolanaM.require (numAccs ≥ 7) Err.notEnoughAccountKeys

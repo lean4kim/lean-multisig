@@ -28,33 +28,44 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     ProposalIx.proposalCreate a0 progId ixPtr ixLen
   else if disc == Discriminators.ixProposalActivate then
     Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys
+    Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError
     ProposalIx.proposalActivate a0 progId
   else if disc == Discriminators.ixProposalApprove then
     Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ixPtr ixLen 8
+    Geppetto.require (offEnd == ixLen) LeanSVM.Err.borshIoError
     ProposalIx.proposalApprove a0 progId
   else if disc == Discriminators.ixProposalReject then
     Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ixPtr ixLen 8
+    Geppetto.require (offEnd == ixLen) LeanSVM.Err.borshIoError
     ProposalIx.proposalReject a0 progId
   else if disc == Discriminators.ixProposalCancel || disc == Discriminators.ixProposalCancelV2 then
     Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys
+    let offEnd ← LeanMultisig.Wire.Borsh.skipOptionString ixPtr ixLen 8
+    Geppetto.require (offEnd == ixLen) LeanSVM.Err.borshIoError
     ProposalIx.proposalCancel a0 progId
   else if disc == Discriminators.ixConfigTransactionCreate then
     Geppetto.require (numAccs ≥ 5) ProgramError.notEnoughAccountKeys
     ConfigIx.configTransactionCreate a0 progId ixPtr ixLen
   else if disc == Discriminators.ixConfigTransactionExecute then
     Geppetto.require (numAccs ≥ 4) ProgramError.notEnoughAccountKeys
+    Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError
     ConfigIx.configTransactionExecute input a0 progId
   else if disc == Discriminators.ixVaultTransactionCreate then
     Geppetto.require (numAccs ≥ 5) ProgramError.notEnoughAccountKeys
     VaultIx.vaultTransactionCreate a0 progId ixPtr ixLen
   else if disc == Discriminators.ixVaultTransactionExecute then
     Geppetto.require (numAccs ≥ 4) ProgramError.notEnoughAccountKeys
+    Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError
     VaultIx.vaultTransactionExecute input a0 progId
   else if disc == Discriminators.ixConfigTransactionAccountsClose then
     Geppetto.require (numAccs ≥ 5) ProgramError.notEnoughAccountKeys
+    Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError
     ConfigIx.configTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixVaultTransactionAccountsClose then
     Geppetto.require (numAccs ≥ 5) ProgramError.notEnoughAccountKeys
+    Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError
     VaultIx.vaultTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixMultisigAddMember then
     Geppetto.require (numAccs ≥ 2) ProgramError.notEnoughAccountKeys

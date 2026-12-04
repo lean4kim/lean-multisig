@@ -104,7 +104,8 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
 
   let (authPtr, off1) ← Borsh.readPubkeyPtr ixPtr ixLen 8
   let (fee, off2) ← Borsh.readU64 ixPtr ixLen off1
-  let (treasuryPtr, _) ← Borsh.readPubkeyPtr ixPtr ixLen off2
+  let (treasuryPtr, off3) ← Borsh.readPubkeyPtr ixPtr ixLen off2
+  SolanaM.require (off3 == ixLen) Err.borshIoError
   let authZero ← isZero32 authPtr
   SolanaM.require (!authZero) Errors.invalidAccount
   let tresZero ← isZero32 treasuryPtr
@@ -136,7 +137,8 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
   let eq ← pubkeyEq (pcPtr + offAuth) (AccountView.keyPtr authority)
   SolanaM.require eq Errors.unauthorized
 
-  let (newAuthPtr, _) ← Borsh.readPubkeyPtr ixPtr ixLen 8
+  let (newAuthPtr, off1) ← Borsh.readPubkeyPtr ixPtr ixLen 8
+  SolanaM.require (off1 == ixLen) Err.borshIoError
   let isZ ← isZero32 newAuthPtr
   SolanaM.require (!isZ) Errors.invalidAccount
   pubkeyCopy (pcPtr + offAuth) newAuthPtr
@@ -157,7 +159,8 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
   let eq ← pubkeyEq (pcPtr + offAuth) (AccountView.keyPtr authority)
   SolanaM.require eq Errors.unauthorized
 
-  let (newFee, _) ← Borsh.readU64 ixPtr ixLen 8
+  let (newFee, off1) ← Borsh.readU64 ixPtr ixLen 8
+  SolanaM.require (off1 == ixLen) Err.borshIoError
   rawStoreU64 (pcPtr + offFee) newFee
 
 /-- `program_config_set_treasury`
@@ -176,7 +179,8 @@ abbrev initKeyW3 : UInt64 := 0x2cd2461469ea1e42
   let eq ← pubkeyEq (pcPtr + offAuth) (AccountView.keyPtr authority)
   SolanaM.require eq Errors.unauthorized
 
-  let (newTresPtr, _) ← Borsh.readPubkeyPtr ixPtr ixLen 8
+  let (newTresPtr, off1) ← Borsh.readPubkeyPtr ixPtr ixLen 8
+  SolanaM.require (off1 == ixLen) Err.borshIoError
   let isZ ← isZero32 newTresPtr
   SolanaM.require (!isZ) Errors.invalidAccount
   pubkeyCopy (pcPtr + offTreasury) newTresPtr

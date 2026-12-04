@@ -89,6 +89,30 @@ open LeanSVM
     let (pkPtr, off2) ← readPubkeyPtr base len off1 err
     return (true, pkPtr, off2)
 
+/-- Bounds-checked read of a strict Borsh `bool` (`0` or `1` only) at `base + off`,
+    returning `(val, off + 1)`. -/
+@[inline] def readBool (base len off : UInt64) (err : UInt64 := Err.borshIoError) :
+    SolanaM (Bool × UInt64) := do
+  let (b, off1) ← readU8 base len off err
+  SolanaM.require (b ≤ 1) err
+  return (b == 1, off1)
+
+/-- Bounds-checked parse of a Borsh `Option<String>` (such as `memo: Option<String>`),
+    requiring tag `0` or `1`, length `≤ maxLen`, and full byte span within `len`. -/
+@[inline] def skipOptionString (base len off : UInt64) (maxLen : UInt64 := 1024)
+    (err : UInt64 := Err.borshIoError) : SolanaM UInt64 := do
+  let (tag, off1) ← readU8 base len off err
+  if tag == 0 then
+    return off1
+  else
+    SolanaM.require (tag == 1) err
+    let (sLen, off2) ← readU32 base len off1 err
+    let sLen64 := sLen.toUInt64
+    SolanaM.require (sLen64 ≤ maxLen) err
+    let off3 := off2 + sLen64
+    SolanaM.require (off3 ≤ len && off2 ≤ off3) err
+    return off3
+
 private def pubkeyCmpLoop (a b i : Ptr) : SolanaM UInt8 := do
   if h : i < 32 then
     let ba ← rawLoadU8 (a + i)
