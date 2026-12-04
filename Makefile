@@ -12,11 +12,20 @@ core: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml lean-toolchain
 	$(LAKE) exe lean-svm build LeanMultisig.Program.CoreEntrypoint LeanMultisig.Program.Core.entrypoint -o build/lean_multisig_core.so
 	shasum -a 256 build/lean_multisig_core.so
 
+geppetto-core: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml lean-toolchain
+	$(LAKE) build
+	mkdir -p build
+	$(LAKE) exe lean-svm build LeanMultisig.Geppetto.CoreEntrypoint LeanMultisig.Geppetto.Core.entrypoint -o build/lean_multisig_geppetto.so
+	shasum -a 256 build/lean_multisig_geppetto.so
+
 spec:
 	$(LAKE) build LeanMultisig
 
 test: build/lean_multisig.so
 	cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
+
+test-geppetto: build/lean_multisig_geppetto.so
+	LEAN_MULTISIG_SO=build/lean_multisig_geppetto.so cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
 
 test-ts: build/lean_multisig.so
 	npm --prefix tests/ts test

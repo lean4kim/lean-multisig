@@ -77,7 +77,8 @@ fn send_ix(
 }
 
 fn main() {
-    let so_path = std::path::Path::new("build/lean_multisig.so");
+    let so_env = std::env::var("LEAN_MULTISIG_SO").unwrap_or_else(|_| "build/lean_multisig.so".to_string());
+    let so_path = std::path::Path::new(&so_env);
     assert!(
         so_path.exists(),
         "build/lean_multisig.so not found; run `make` first"

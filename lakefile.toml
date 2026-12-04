@@ -9,3 +9,7 @@ rev = "02e09746138ef5d6840ce387085aa7ad2eb96b80"
 
 [[lean_lib]]
 name = "LeanMultisig"
+
+[[require]]
+name = "geppetto"
+path = "../geppetto"

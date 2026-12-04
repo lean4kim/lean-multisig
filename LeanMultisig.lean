@@ -18,3 +18,4 @@ import LeanMultisig.Program.TransactionBufferIx
 import LeanMultisig.Program.CoreEntrypoint
 import LeanMultisig.Program.Entrypoint
 import LeanMultisig.Program.Verify
+import LeanMultisig.Geppetto.CoreEntrypoint
