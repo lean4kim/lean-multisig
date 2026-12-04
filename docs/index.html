@@ -7,7 +7,7 @@
   <meta name="description" content="Formally verified, zero-heap Solana multisig written in Lean 4, compiled directly to sBPF v3 bytecode, and wire-compatible with Squads v4." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Kalam:wght@700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
   <style>
     :root {
       --bg: #FAF5EB;
@@ -75,12 +75,32 @@
     .brand {
       display: flex;
       align-items: center;
+      gap: 10px;
     }
 
     .brand img {
-      height: 38px;
+      height: 44px;
       width: auto;
       display: block;
+      mix-blend-mode: multiply;
+    }
+
+    .wordmark {
+      font-family: 'Kalam', cursive;
+      font-weight: 700;
+      font-size: 1.78rem;
+      line-height: 1;
+      letter-spacing: -0.045em;
+      color: var(--ink);
+      -webkit-text-stroke: 0.95px var(--ink);
+      paint-order: stroke fill;
+      transform: translateY(2px);
+    }
+
+    .wordmark-hyphen {
+      color: var(--accent);
+      -webkit-text-stroke: 0.95px var(--accent);
+      margin: 0 0.01em;
     }
 
     .nav-links {
@@ -488,7 +508,8 @@
   <header>
     <div class="container nav">
       <a href="#" class="brand" aria-label="lean-multisig home">
-        <img src="assets/logo.png" alt="lean-multisig logo" />
+        <img src="assets/logo.png" alt="" />
+        <span class="wordmark">lean<span class="wordmark-hyphen">-</span>multisig</span>
       </a>
       <nav class="nav-links">
         <a href="#benefits" class="hide-sm">Benefits</a>
