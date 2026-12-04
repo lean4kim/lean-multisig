@@ -237,4 +237,57 @@ def vaultTransactionExecute
           .ok { p with status := .executed now }
     | _ => .error .invalidProposalStatus
 
+/-! ### Controlled Multisig, Batch, and SpendingLimit Models -/
+
+/-- Execute a controlled-multisig `ConfigAction` directly via `configAuthority`. -/
+def controlledConfigAction
+    (m : Multisig) (caller : Pubkey) (action : ConfigAction) : Except MultisigError Multisig :=
+  if m.configAuthority == 0 || caller != m.configAuthority then
+    .error .unauthorized
+  else do
+    let m' ← applyConfigAction m action
+    if !m'.checkInvariant then
+      .error .invalidInvariant
+    else
+      .ok m'
+
+/-- Pure model of a `Batch` account. -/
+structure Batch where
+  size                     : Nat
+  executedTransactionIndex : Nat
+  deriving Repr, DecidableEq
+
+def batchAddTransaction (b : Batch) (p : Proposal) : Except MultisigError Batch :=
+  match p.status with
+  | .draft _ => .ok { b with size := b.size + 1 }
+  | _        => .error .invalidProposalStatus
+
+def batchExecuteTransaction (b : Batch) : Except MultisigError (Batch × Bool) :=
+  if b.executedTransactionIndex ≥ b.size then
+    .error .invalidTransactionIndex
+  else
+    let nextExec := b.executedTransactionIndex + 1
+    .ok ({ b with executedTransactionIndex := nextExec }, nextExec == b.size)
+
+/-- Pure model of a `SpendingLimit` account. -/
+structure SpendingLimit where
+  amount          : Nat
+  remainingAmount : Nat
+  periodSeconds   : Nat
+  lastReset       : Nat
+  deriving Repr, DecidableEq
+
+def spendingLimitUse
+    (sl : SpendingLimit) (useAmount now : Nat) : Except MultisigError SpendingLimit :=
+  let (rem', reset') :=
+    if sl.periodSeconds > 0 && now > sl.lastReset && now - sl.lastReset > sl.periodSeconds then
+      let periods := (now - sl.lastReset) / sl.periodSeconds
+      (sl.amount, sl.lastReset + periods * sl.periodSeconds)
+    else
+      (sl.remainingAmount, sl.lastReset)
+  if useAmount > rem' then
+    .error .unauthorized
+  else
+    .ok { sl with remainingAmount := rem' - useAmount, lastReset := reset' }
+
 end LeanMultisig.Model

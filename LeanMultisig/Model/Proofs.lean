@@ -535,4 +535,89 @@ theorem applyConfigAction_consensus_invalidates
   | setRentCollector rc =>
       cases hcons
 
+/-! ### 8. SetRentCollector, Controlled Multisig, Batch, and SpendingLimit Proofs -/
+
+theorem setRentCollector_preserves_consensus
+    (m m' : Multisig) (rc : Option Pubkey)
+    (h : applyConfigAction m (.setRentCollector rc) = .ok m') :
+    m'.threshold = m.threshold ∧
+    m'.timeLock = m.timeLock ∧
+    m'.transactionIndex = m.transactionIndex ∧
+    m'.staleTransactionIndex = m.staleTransactionIndex ∧
+    m'.members = m.members := by
+  simp only [applyConfigAction] at h
+  cases h
+  exact ⟨rfl, rfl, rfl, rfl, rfl⟩
+
+theorem controlledConfigAction_requires_authority
+    (m m' : Multisig) (caller : Pubkey) (action : ConfigAction)
+    (h : controlledConfigAction m caller action = .ok m') :
+    m.configAuthority ≠ 0 ∧ caller = m.configAuthority := by
+  unfold controlledConfigAction at h
+  split at h
+  · cases h
+  · rename_i hne
+    simp only [Bool.or_eq_true, beq_iff_eq, bne_iff_ne, ne_eq, not_or] at hne
+    exact ⟨hne.1, by by_cases hc : caller = m.configAuthority <;> simp_all⟩
+
+theorem controlledConfigAction_preserves_valid
+    (m m' : Multisig) (caller : Pubkey) (action : ConfigAction)
+    (h : controlledConfigAction m caller action = .ok m') :
+    m'.Valid := by
+  unfold controlledConfigAction at h
+  split at h
+  · cases h
+  · dsimp only [bind, Except.bind] at h
+    cases hact : applyConfigAction m action with
+    | error e => rw [hact] at h; cases h
+    | ok m1 =>
+        rw [hact] at h
+        dsimp only at h
+        split at h
+        · cases h
+        · cases h
+          have htrue : m'.checkInvariant = true := by
+            cases hb : m'.checkInvariant <;> simp_all
+          exact checkInvariant_sound m' htrue
+
+theorem batchAddTransaction_preserves_bound
+    (b b' : Batch) (p : Proposal)
+    (hinv : b.executedTransactionIndex ≤ b.size)
+    (h : batchAddTransaction b p = .ok b') :
+    b'.executedTransactionIndex ≤ b'.size := by
+  unfold batchAddTransaction at h
+  cases hst : p.status <;> rw [hst] at h <;> cases h
+  simp only
+  omega
+
+theorem batchExecuteTransaction_preserves_bound
+    (b b' : Batch) (done : Bool)
+    (h : batchExecuteTransaction b = .ok (b', done)) :
+    b'.executedTransactionIndex ≤ b'.size := by
+  unfold batchExecuteTransaction at h
+  split at h
+  · cases h
+  · cases h
+    simp only
+    omega
+
+theorem spendingLimitUse_preserves_bound
+    (sl sl' : SpendingLimit) (useAmount now : Nat)
+    (hinv : sl.remainingAmount ≤ sl.amount)
+    (h : spendingLimitUse sl useAmount now = .ok sl') :
+    sl'.remainingAmount ≤ sl'.amount := by
+  unfold spendingLimitUse at h
+  dsimp only at h
+  split at h
+  · split at h
+    · cases h
+    · cases h
+      simp only
+      omega
+  · split at h
+    · cases h
+    · cases h
+      simp only
+      omega
+
 end LeanMultisig.Model.Proofs

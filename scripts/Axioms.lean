@@ -35,3 +35,9 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Proofs.terminal_blocks_vault_execute
 #print axioms LeanMultisig.Model.Proofs.configTransactionExecute_preserves_valid
 #print axioms LeanMultisig.Model.Proofs.applyConfigAction_consensus_invalidates
+#print axioms LeanMultisig.Model.Proofs.setRentCollector_preserves_consensus
+#print axioms LeanMultisig.Model.Proofs.controlledConfigAction_requires_authority
+#print axioms LeanMultisig.Model.Proofs.controlledConfigAction_preserves_valid
+#print axioms LeanMultisig.Model.Proofs.batchAddTransaction_preserves_bound
+#print axioms LeanMultisig.Model.Proofs.batchExecuteTransaction_preserves_bound
+#print axioms LeanMultisig.Model.Proofs.spendingLimitUse_preserves_bound
