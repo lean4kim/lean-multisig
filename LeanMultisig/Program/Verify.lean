@@ -685,4 +685,62 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
+/-- End-to-end binding of a validated static CPI target program ID to `CPI.writeInstruction`. -/
+theorem validated_cpi_instruction_program_bound
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (progAccIdx : UInt64) (ixPtr metasPtr numIxAccs dataPtr dataLen : UInt64)
+    (s sVal sPre sPost : SvmState)
+    (hprog : progAccIdx < numMsgAccs) (hstatic : progAccIdx < numKeys)
+    (hNW : ixPtr.toNat + 40 ≤ 2 ^ 64)
+    (hVal : Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+              numKeys totalWritableLookups numMsgAccs numPdaSigners
+              numSigners numWritableSigned numWritableUnsigned 0 s = .ok () sVal)
+    (hWr : CPI.writeInstruction ixPtr (AccountView.keyPtr (s.readU64 (msgAccsPtr + progAccIdx * 8)))
+             metasPtr numIxAccs dataPtr dataLen sPre = .ok () sPost) :
+    readPubkey s (sPost.readU64 ixPtr) = readPubkey s (staticKeysPtr + progAccIdx * 32) ∧
+    sPost.readU64 (ixPtr + 8) = metasPtr ∧
+    sPost.readU64 (ixPtr + 16) = numIxAccs ∧
+    sPost.readU64 (ixPtr + 24) = dataPtr ∧
+    sPost.readU64 (ixPtr + 32) = dataLen := by
+  have hKey := validateMsgAccounts_all_static_keys_bound staticKeysPtr msgAccsPtr pdaKeysPtr
+    numKeys totalWritableLookups numMsgAccs numPdaSigners
+    numSigners numWritableSigned numWritableUnsigned 0 progAccIdx s sVal
+    UInt64.zero_le hprog hstatic hVal
+  have hSpec := writeInstruction_ok_spec ixPtr
+    (AccountView.keyPtr (s.readU64 (msgAccsPtr + progAccIdx * 8)))
+    metasPtr numIxAccs dataPtr dataLen sPre sPost hNW hWr
+  rcases hSpec with ⟨_, _, _, _, hPk, hMp, hNm, hDp, hDl, _⟩
+  refine ⟨?_, hMp, hNm, hDp, hDl⟩
+  rw [hPk]
+  exact hKey
+
+/-- End-to-end binding of a validated static CPI account meta (key pointer + writable/signer flags)
+    to `CPI.writeMeta`. -/
+theorem validated_cpi_meta_bound
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (accIdx : UInt64) (metaPtr : Ptr) (w sg : UInt8)
+    (s sVal sPre sPost : SvmState)
+    (hacc : accIdx < numMsgAccs) (hstatic : accIdx < numKeys)
+    (hNW : metaPtr.toNat + 16 ≤ 2 ^ 64)
+    (hVal : Effects.VaultExec.validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr
+              numKeys totalWritableLookups numMsgAccs numPdaSigners
+              numSigners numWritableSigned numWritableUnsigned 0 s = .ok () sVal)
+    (hWr : CPI.writeMeta metaPtr (s.readU64 (msgAccsPtr + accIdx * 8)) w sg sPre = .ok () sPost) :
+    readPubkey s (sPost.readU64 metaPtr) = readPubkey s (staticKeysPtr + accIdx * 32) ∧
+    sPost.mem (metaPtr + 8) = w ∧
+    sPost.mem (metaPtr + 9) = sg := by
+  have hKey := validateMsgAccounts_all_static_keys_bound staticKeysPtr msgAccsPtr pdaKeysPtr
+    numKeys totalWritableLookups numMsgAccs numPdaSigners
+    numSigners numWritableSigned numWritableUnsigned 0 accIdx s sVal
+    UInt64.zero_le hacc hstatic hVal
+  have hSpec := writeMeta_ok_spec metaPtr (s.readU64 (msgAccsPtr + accIdx * 8)) w sg sPre sPost hNW hWr
+  rcases hSpec with ⟨_, _, _, _, hPk, hW, hSg, _⟩
+  refine ⟨?_, hW, hSg⟩
+  rw [hPk]
+  exact hKey
+
 end LeanMultisig.Program.Verify

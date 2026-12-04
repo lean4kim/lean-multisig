@@ -74,6 +74,8 @@ import LeanMultisig
 #print axioms LeanMultisig.Program.Verify.validateMsgAccounts_static_key_bound
 #print axioms LeanMultisig.Program.Verify.validateMsgAccounts_pure
 #print axioms LeanMultisig.Program.Verify.validateMsgAccounts_all_static_keys_bound
+#print axioms LeanMultisig.Program.Verify.validated_cpi_instruction_program_bound
+#print axioms LeanMultisig.Program.Verify.validated_cpi_meta_bound
 #print axioms LeanMultisig.Geppetto.Verify.multisig_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.proposal_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_rejects_short_ix
