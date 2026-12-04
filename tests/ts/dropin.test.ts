@@ -456,6 +456,7 @@ async function main() {
     "staleTransactionIndex == 2"
   );
 
+  svm.expireBlockhash();
   sendIx(
     svm,
     alice,
@@ -466,13 +467,21 @@ async function main() {
         rentCollector: alice.publicKey,
         transactionIndex: txIndex1,
       }),
+    ],
+    "vaultTransactionAccountsClose(1)"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.configTransactionAccountsClose({
         multisigPda,
         rentCollector: alice.publicKey,
         transactionIndex: txIndex2,
       }),
     ],
-    "accountsClose(1 & 2)"
+    "configTransactionAccountsClose(2)"
   );
   assert.equal(svm.getAccount(addr(tx1Pda)).exists, false, "tx1Pda closed");
   assert.equal(svm.getAccount(addr(prop1Pda)).exists, false, "prop1Pda closed");
@@ -627,6 +636,14 @@ async function main() {
         transactionMessage: tx4Msg,
         addressLookupTableAccounts: [lutAccount],
       }),
+    ],
+    "vaultTransactionCreate(4) with ephem + LUT"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.proposalCreate({
         multisigPda,
         creator: alice.publicKey,
@@ -638,7 +655,7 @@ async function main() {
         transactionIndex: txIndex4,
       }),
     ],
-    "vaultTransactionCreate(4) with ephem + LUT"
+    "proposalCreate + approve(4)"
   );
 
   const vt4 = await VaultTransaction.fromAccountAddress(connection, tx4Pda);
@@ -699,12 +716,29 @@ async function main() {
         creator: alice.publicKey,
         vaultIndex: 0,
       }),
+    ],
+    "batchCreate"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.proposalCreate({
         multisigPda,
         creator: alice.publicKey,
         transactionIndex: batchIdx,
         isDraft: true,
       }),
+    ],
+    "proposalCreate(draft)"
+  );
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.batchAddTransaction({
         multisigPda,
         batchIndex: batchIdx,
@@ -724,6 +758,14 @@ async function main() {
           ],
         }),
       }),
+    ],
+    "batchAddTransaction(1)"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.instructions.batchAddTransaction({
         multisigPda,
         batchIndex: batchIdx,
@@ -744,7 +786,7 @@ async function main() {
         }),
       }),
     ],
-    "batchCreate + add x2"
+    "batchAddTransaction(2)"
   );
 
   const batchAcc = await multisig.accounts.Batch.fromAccountAddress(
@@ -1024,6 +1066,14 @@ async function main() {
           },
         }
       ),
+    ],
+    "transactionBufferCreate"
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
       multisig.generated.createTransactionBufferExtendInstruction(
         {
           multisig: multisigPda,
@@ -1037,7 +1087,7 @@ async function main() {
         }
       ),
     ],
-    "transactionBufferCreate + extend"
+    "transactionBufferExtend"
   );
 
   const txIndex6 = 6n;
