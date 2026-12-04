@@ -127,7 +127,7 @@ impl RunEnv {
 
         // Seed ProgramConfig
         let (pc_pda, _) = program_config_pda();
-        let mut pc_data = vec![0u8; 104];
+        let mut pc_data = vec![0u8; 144];
         pc_data[0..8].copy_from_slice(&disc("account", "ProgramConfig"));
         pc_data[8..40].copy_from_slice(actors[0].pubkey().as_ref());
         pc_data[48..80].copy_from_slice(treasury.pubkey().as_ref());
