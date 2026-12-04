@@ -21,83 +21,11 @@ open LeanMultisig.Wire
 open LeanMultisig.Geppetto.Accounts
 open LeanMultisig.Geppetto.Helpers
 
-private def findTxBumpLoop (expectedKeyPtr multisigKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 27) b
-  let outPtr := buf + 56
-  let slices := buf + 88
-  let rc ← sha256 slices 7 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
+@[noinline] def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalTransactionBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
 
-@[noinline] def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 200
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8)  Seeds.tagTx0
-  rawStoreU16 (buf + 16) Seeds.tagTx1
-  rawStoreU8  (buf + 18) Seeds.tagTx2
-  rawStoreU64 (buf + 19) txIdx
-  Geppetto.Pda.writePdaMarker (buf + 28)
-  let slices := buf + 88
-  Geppetto.Pda.writeShaSlice slices 0 buf 8
-  Geppetto.Pda.writeShaSlice slices 1 multisigKeyPtr 32
-  Geppetto.Pda.writeShaSlice slices 2 (buf + 8) 11
-  Geppetto.Pda.writeShaSlice slices 3 (buf + 19) 8
-  Geppetto.Pda.writeShaSlice slices 4 (buf + 27) 1
-  Geppetto.Pda.writeShaSlice slices 5 progIdPtr 32
-  Geppetto.Pda.writeShaSlice slices 6 (buf + 28) 21
-  findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf 255
-
-private def findVaultBumpLoop (multisigKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM (UInt8 × Ptr) := do
-  rawStoreU8 (buf + 14) b
-  let outPtr := buf + 40
-  let slices := buf + 72
-  let rc ← sha256 slices 7 outPtr
-  -- First bump whose sha256 digest is valid (off-curve check delegated to runtime on CPI)
-  if rc == 0 then
-    return (b, outPtr)
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findVaultBumpLoop multisigKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] def findVaultBump (multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
-  let vbuf ← stackAlloc 184
-  rawStoreU64 vbuf Seeds.tagMultisig
-  rawStoreU32 (vbuf + 8) Seeds.tagVault0
-  rawStoreU8  (vbuf + 12) Seeds.tagVault1
-  rawStoreU8  (vbuf + 13) vaultIndex
-  Geppetto.Pda.writePdaMarker (vbuf + 15)
-  let vslices := vbuf + 72
-  Geppetto.Pda.writeShaSlice vslices 0 vbuf 8
-  Geppetto.Pda.writeShaSlice vslices 1 multisigKeyPtr 32
-  Geppetto.Pda.writeShaSlice vslices 2 (vbuf + 8) 5
-  Geppetto.Pda.writeShaSlice vslices 3 (vbuf + 13) 1
-  Geppetto.Pda.writeShaSlice vslices 4 (vbuf + 14) 1
-  Geppetto.Pda.writeShaSlice vslices 5 progIdPtr 32
-  Geppetto.Pda.writeShaSlice vslices 6 (vbuf + 15) 21
-  let (vaultBump, _) ← findVaultBumpLoop multisigKeyPtr progIdPtr vbuf 255
-  return vaultBump
+@[noinline] def findVaultBump (multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 :=
+  Seeds.deriveCanonicalVaultBump multisigKeyPtr progIdPtr vaultIndex
 
 @[noinline] def initVaultTxPda
     (sysProg rentPayer txAcc multisig : AccountView)
@@ -265,30 +193,13 @@ abbrev lutProg1 : UInt64 := 0xf54604c992188dc8
 abbrev lutProg2 : UInt64 := 0x532ef66692300200
 abbrev lutProg3 : UInt64 := 0x00000082492418c1
 
-private def findEphemBumpLoop (txKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 25) b
-  let outPtr := buf + 48
-  let slices := buf + 80
-  let rc ← sha256 slices 7 outPtr
-  if rc == 0 then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findEphemBumpLoop txKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
 @[noinline] private def deriveEphemBumpsLoop
     (txKeyPtr progIdPtr dstPtr buf : Ptr) (idx count : UInt8) : SolanaM Unit := do
   if h : idx < count then
     rawStoreU8 (buf + 24) idx
-    let bump ← findEphemBumpLoop txKeyPtr progIdPtr buf 255
+    let outPtr := buf + 48
+    let slices := buf + 80
+    let bump ← Seeds.findCanonicalBumpLoop slices 7 (buf + 25) outPtr 255
     rawStoreU8 (dstPtr + idx.toUInt64) bump
     deriveEphemBumpsLoop txKeyPtr progIdPtr dstPtr buf (idx + 1) count
   else
@@ -359,10 +270,10 @@ decreasing_by
   -- VaultTransaction layout: 8(disc) + 32(ms) + 32(creator) + 8(idx) + 1(bump) + 1(vIdx) + 1(vBump) + 4(ephemLen) + ephemSigners + vaultMsgSize
   let space : UInt64 := 87 + ephemSigners.toUInt64 + vaultMsgSize
   let curLen ← AccountView.dataLen txAcc
-  if curLen == 0 then
-    initVaultTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr txAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initVaultTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
 
   let txPtr := AccountView.dataPtr txAcc
   rawStoreU64 (txPtr + VaultTxAcc.offDisc) Discriminators.accVaultTransaction
@@ -459,6 +370,8 @@ decreasing_by
     let (progAccIdx, off1) ← Borsh.readU8 txPtr txLen off
     SolanaM.require (progAccIdx.toUInt64 < numMsgAccs) Errors.invalidNumberOfAccounts
     let progAcc ← rawLoadU64 (msgAccsPtr + progAccIdx.toUInt64 * 8)
+    let progExec ← AccountView.isExecutable progAcc
+    SolanaM.require progExec Errors.invalidAccount
     let (numIxAccsU32, off2) ← Borsh.readU32 txPtr txLen off1
     let numIxAccs := numIxAccsU32.toUInt64
     SolanaM.require (numIxAccs ≤ 32) Errors.invalidNumberOfAccounts
@@ -649,11 +562,106 @@ decreasing_by
   Geppetto.Pda.writeShaSlice slices 6 (ebuf + 26) 21
   findEphemBumpInRemLoop msgAccsPtr numMsgAccs ebuf startBump
 
+private def matchesAnyPdaKey (keyPtr pdaKeysPtr : Ptr) (i n : UInt64) : SolanaM Bool := do
+  if h : i < n then
+    let eq ← pubkeyEq keyPtr (pdaKeysPtr + i * 32)
+    if eq then return true
+    matchesAnyPdaKey keyPtr pdaKeysPtr (i + 1) n
+  else
+    return false
+termination_by n.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < n.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : n.toNat < UInt64.size := n.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- Validate all resolved message accounts against the stored static keys, requested writability,
+    and outer signer status (exempting only the derived Vault PDA and Ephemeral Signer PDAs). -/
+@[noinline] def validateMsgAccounts
+    (staticKeysPtr msgAccsPtr pdaKeysPtr : Ptr)
+    (numKeys totalWritableLookups numMsgAccs numPdaSigners : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (i : UInt64) : SolanaM Unit := do
+  if h : i < numMsgAccs then
+    let acc ← rawLoadU64 (msgAccsPtr + i * 8)
+    let isStatic := i < numKeys
+    if isStatic then
+      let eq ← pubkeyEq (AccountView.keyPtr acc) (staticKeysPtr + i * 32)
+      SolanaM.require eq Errors.invalidAccount
+    let isWritable :=
+      if isStatic then
+        if i < numSigners.toUInt64 then
+          i < numWritableSigned.toUInt64
+        else
+          (i - numSigners.toUInt64) < numWritableUnsigned.toUInt64
+      else
+        i < numKeys + totalWritableLookups
+    if isWritable then
+      AccountView.requireWritable acc
+    if isStatic && i < numSigners.toUInt64 then
+      let outerSig ← AccountView.isSigner acc
+      if !outerSig then
+        let pdaSig ← matchesAnyPdaKey (AccountView.keyPtr acc) pdaKeysPtr 0 numPdaSigners
+        SolanaM.require pdaSig Errors.invalidAccount
+    validateMsgAccounts staticKeysPtr msgAccsPtr pdaKeysPtr numKeys totalWritableLookups numMsgAccs numPdaSigners numSigners numWritableSigned numWritableUnsigned (i + 1)
+  else
+    return ()
+termination_by numMsgAccs.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < numMsgAccs.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : numMsgAccs.toNat < UInt64.size := numMsgAccs.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- Derive exact Vault PDA address into `outKeyPtr` using `storedBump`. -/
+@[noinline] def deriveVaultKeyWithBump
+    (multisigKeyPtr progIdPtr outKeyPtr : Ptr) (vaultIndex storedBump : UInt8) : SolanaM Unit := do
+  let vbuf ← stackAlloc 152
+  rawStoreU64 vbuf Seeds.tagMultisig
+  rawStoreU32 (vbuf + 8) Seeds.tagVault0
+  rawStoreU8  (vbuf + 12) Seeds.tagVault1
+  rawStoreU8  (vbuf + 13) vaultIndex
+  rawStoreU8  (vbuf + 14) storedBump
+  Geppetto.Pda.writePdaMarker (vbuf + 15)
+  let vslices := vbuf + 40
+  Geppetto.Pda.writeShaSlice vslices 0 vbuf 8
+  Geppetto.Pda.writeShaSlice vslices 1 multisigKeyPtr 32
+  Geppetto.Pda.writeShaSlice vslices 2 (vbuf + 8) 5
+  Geppetto.Pda.writeShaSlice vslices 3 (vbuf + 13) 1
+  Geppetto.Pda.writeShaSlice vslices 4 (vbuf + 14) 1
+  Geppetto.Pda.writeShaSlice vslices 5 progIdPtr 32
+  Geppetto.Pda.writeShaSlice vslices 6 (vbuf + 15) 21
+  let rc ← sha256 vslices 7 outKeyPtr
+  SolanaM.require (rc == 0) Errors.invalidAccount
+
 @[noinline] def writeEphemSignersLoop
-    (ephemBumpsPtr txKeyPtr progIdPtr msgAccsPtr : Ptr) (numMsgAccs : UInt64) (sbuf tagBuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
+    (ephemBumpsPtr txKeyPtr progIdPtr pdaKeysPtr sbuf tagBuf ebuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
   if h : idx < count then
-    let storedBump ← rawLoadU8 (ephemBumpsPtr + idx)
-    let bump ← findEphemBumpForRem txKeyPtr progIdPtr msgAccsPtr numMsgAccs idx.toUInt8 storedBump
+    let bump ← rawLoadU8 (ephemBumpsPtr + idx)
+    rawStoreU64 ebuf Seeds.tagMultisig
+    rawStoreU64 (ebuf + 8) tagEphem0
+    rawStoreU64 (ebuf + 16) tagEphem1
+    rawStoreU8  (ebuf + 24) idx.toUInt8
+    rawStoreU8  (ebuf + 25) bump
+    Geppetto.Pda.writePdaMarker (ebuf + 26)
+    let slices := ebuf + 48
+    Geppetto.Pda.writeShaSlice slices 0 ebuf 8
+    Geppetto.Pda.writeShaSlice slices 1 txKeyPtr 32
+    Geppetto.Pda.writeShaSlice slices 2 (ebuf + 8) 16
+    Geppetto.Pda.writeShaSlice slices 3 (ebuf + 24) 1
+    Geppetto.Pda.writeShaSlice slices 4 (ebuf + 25) 1
+    Geppetto.Pda.writeShaSlice slices 5 progIdPtr 32
+    Geppetto.Pda.writeShaSlice slices 6 (ebuf + 26) 21
+    let rc ← sha256 slices 7 (pdaKeysPtr + (1 + idx) * 32)
+    SolanaM.require (rc == 0) Errors.invalidAccount
+
     let t := tagBuf + 16 + idx * 2
     rawStoreU8 t idx.toUInt8
     rawStoreU8 (t + 1) bump
@@ -671,7 +679,7 @@ decreasing_by
     let arrEntry := sbuf + 400 + (1 + idx) * 16
     rawStoreU64 arrEntry s
     rawStoreU64 (arrEntry + 8) 5
-    writeEphemSignersLoop ephemBumpsPtr txKeyPtr progIdPtr msgAccsPtr numMsgAccs sbuf tagBuf (idx + 1) count
+    writeEphemSignersLoop ephemBumpsPtr txKeyPtr progIdPtr pdaKeysPtr sbuf tagBuf ebuf (idx + 1) count
   else
     return ()
 termination_by count.toNat - idx.toNat
@@ -684,59 +692,13 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
-private def findVaultBumpInRemLoop
-    (remAccsPtr numRem : UInt64) (buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 14) b
-  let outPtr := buf + 40
-  let slices := buf + 72
-  let rc ← sha256 slices 7 outPtr
-  if rc == 0 then
-    let matched ← matchAnyRemAcc outPtr remAccsPtr 0 numRem
-    if matched then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findVaultBumpInRemLoop remAccsPtr numRem buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] def findVaultBumpForRem
-    (multisigKeyPtr progIdPtr remAccsPtr : Ptr) (numRem : UInt64) (vaultIndex startBump : UInt8) : SolanaM UInt8 := do
-  let vbuf ← stackAlloc 184
-  rawStoreU64 vbuf Seeds.tagMultisig
-  rawStoreU32 (vbuf + 8) Seeds.tagVault0
-  rawStoreU8  (vbuf + 12) Seeds.tagVault1
-  rawStoreU8  (vbuf + 13) vaultIndex
-  Geppetto.Pda.writePdaMarker (vbuf + 15)
-  let vslices := vbuf + 72
-  Geppetto.Pda.writeShaSlice vslices 0 vbuf 8
-  Geppetto.Pda.writeShaSlice vslices 1 multisigKeyPtr 32
-  Geppetto.Pda.writeShaSlice vslices 2 (vbuf + 8) 5
-  Geppetto.Pda.writeShaSlice vslices 3 (vbuf + 13) 1
-  Geppetto.Pda.writeShaSlice vslices 4 (vbuf + 14) 1
-  Geppetto.Pda.writeShaSlice vslices 5 progIdPtr 32
-  Geppetto.Pda.writeShaSlice vslices 6 (vbuf + 15) 21
-  findVaultBumpInRemLoop remAccsPtr numRem vbuf startBump
-
-/-- `vault_transaction_execute`
-    Accounts:
-      0. `multisig`
-      1. `proposal` (writable)
-      2. `transaction` (`VaultTransaction`)
-      3. `member` (signer)
-      4..N. `remaining_accounts` (accounts referenced by `VaultTransactionMessage.account_keys`)
--/
 @[noinline] def vaultTransactionExecute (input a0 : AccountView) (progId : Ptr) : SolanaM Unit := do
   let allAccsPtr ← stackAlloc 288
   let sbuf ← stackAlloc 480
   let tagBuf ← stackAlloc 48
   let cpiBuf ← stackAlloc 2368
+  let pdaKeysPtr := cpiBuf
+  let ebuf := cpiBuf + 160
   let totalAccs ← Input.numAccounts input
   SolanaM.require (totalAccs ≥ 4) Err.notEnoughAccountKeys
   let multisig := a0
@@ -765,6 +727,8 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + VaultTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + VaultTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + VaultTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let propTxIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
   SolanaM.require (txIdx == propTxIdx) Errors.transactionNotMatchingProposal
 
@@ -811,8 +775,8 @@ decreasing_by
 
   -- Build Vault PDA signer seeds + Ephemeral Signer PDA seeds in `sbuf` (`[0..400]` seeds, `[400..480]` array)
   let vaultIndex ← rawLoadU8 (txPtr + VaultTxAcc.offVaultIndex)
-  let storedVaultBump ← rawLoadU8 (txPtr + VaultTxAcc.offVaultBump)
-  let vaultBump ← findVaultBumpForRem (AccountView.keyPtr multisig) progId msgAccsPtr numMsgAccs vaultIndex storedVaultBump
+  let vaultBump ← rawLoadU8 (txPtr + VaultTxAcc.offVaultBump)
+  deriveVaultKeyWithBump (AccountView.keyPtr multisig) progId pdaKeysPtr vaultIndex vaultBump
   rawStoreU64 tagBuf Seeds.tagMultisig
   rawStoreU32 (tagBuf + 8) Seeds.tagVault0
   rawStoreU8  (tagBuf + 12) Seeds.tagVault1
@@ -834,14 +798,17 @@ decreasing_by
   if ephemLen > 0 then
     rawStoreU64 (tagBuf + 24) tagEphem0
     rawStoreU64 (tagBuf + 32) tagEphem1
-    writeEphemSignersLoop (txPtr + VaultTxAcc.offEphemBumps) (AccountView.keyPtr txAcc) progId msgAccsPtr numMsgAccs sbuf tagBuf 0 ephemLen.toUInt64
+    writeEphemSignersLoop (txPtr + VaultTxAcc.offEphemBumps) (AccountView.keyPtr txAcc) progId pdaKeysPtr sbuf tagBuf ebuf 0 ephemLen.toUInt64
+
+  -- C1: Bind all resolved static accounts, writability, and signer privileges before CPI
+  validateMsgAccounts (txPtr + off4) msgAccsPtr pdaKeysPtr numKeys totalWritableLookups numMsgAccs (1 + ephemLen.toUInt64) numSigners numWritableSigned numWritableUnsigned 0
+
+  -- Mark proposal Executed before CPI (prevents self-CPI reentrancy)
+  rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
+  rawStoreU64 (propPtr + ProposalAcc.offTs) now
 
   -- Execute all compiled instructions using hoisted stack CPI buffer (40B ix + 32*16B metas + 32*56B infos)
   execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
-
-  -- Mark proposal Executed
-  rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
-  rawStoreU64 (propPtr + ProposalAcc.offTs) now
 
 /-- `vault_transaction_accounts_close`
     Accounts:
@@ -882,9 +849,12 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + VaultTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + VaultTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + VaultTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
   let isStale := txIdx ≤ staleIdx
 
+  let _ ← Seeds.findCanonicalProposalBump (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) progId txIdx
   let propLen ← AccountView.dataLen proposal
   if propLen == 0 then
     SolanaM.require isStale Errors.invalidProposalStatus

@@ -27,42 +27,8 @@ open LeanMultisig.Program.SpendingLimitIx
 
 abbrev MAX_TIME_LOCK_U32 : UInt32 := 3 * 30 * 24 * 60 * 60
 
-/-- Find bump `b` in `[255..0]` such that `PDA(["multisig", "multisig", createKey, b]) == multisigKey`. -/
-private def findMultisigBumpLoop
-    (expectedKeyPtr createKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  -- buf: [0..8] "multisig", [8] bump, [9..30] marker, [32..64] out, [64..160] slices
-  rawStoreU8 (buf + 8) b
-  let outPtr := buf + 32
-  let slices := buf + 64
-  let rc ← sha256 slices 6 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findMultisigBumpLoop expectedKeyPtr createKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] private def findMultisigBump (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 160
-  rawStoreU64 buf Seeds.tagMultisig
-  Geppetto.Pda.writePdaMarker (buf + 9)
-  let slices := buf + 64
-  Geppetto.Pda.writeShaSlice slices 0 buf 8
-  Geppetto.Pda.writeShaSlice slices 1 buf 8
-  Geppetto.Pda.writeShaSlice slices 2 createKeyPtr 32
-  Geppetto.Pda.writeShaSlice slices 3 (buf + 8) 1
-  Geppetto.Pda.writeShaSlice slices 4 progIdPtr 32
-  Geppetto.Pda.writeShaSlice slices 5 (buf + 9) 21
-  findMultisigBumpLoop expectedKeyPtr createKeyPtr progIdPtr buf 255
+@[noinline] private def findMultisigBump (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalMultisigBump expectedKeyPtr createKeyPtr progIdPtr
 
 /-- Insertion-sort `members` (`33` bytes each) in-place inside `[base .. base + count * 33)`. -/
 private def insertMemberInPlace (base tmp : Ptr) (j : UInt32) : SolanaM Unit := do
@@ -221,6 +187,7 @@ decreasing_by
       `time_lock: u32`, `rent_collector: Option<Pubkey>`, `memo: Option<String>`
 -/
 @[noinline] def multisigCreateV2 (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+  -- Fee-free core interface: `ProgramConfig` / `treasury` are not enforced in `Geppetto.CoreEntrypoint`.
   let _programConfig := a0
   let treasury ← AccountView.nextCursor a0
   let multisig ← AccountView.nextCursor treasury
@@ -251,12 +218,12 @@ decreasing_by
   let bump ← findMultisigBump (AccountView.keyPtr multisig) (AccountView.keyPtr createKey) progId
   let space : UInt64 := 8 + 32 + 32 + 2 + 4 + 8 + 8 + 1 + 32 + 1 + 4 + membersBytes
 
-  -- Allocate & assign if uninitialized
+  -- Allocate & assign only if uninitialized (C3: no reinitialization of live multisig)
   let curLen ← AccountView.dataLen multisig
-  if curLen == 0 then
-    initMultisigPda sysProg creator multisig createKey progId space bump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr multisig)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initMultisigPda sysProg creator multisig createKey progId space bump
 
   -- Write Multisig Borsh state
   let dPtr := AccountView.dataPtr multisig
@@ -337,44 +304,8 @@ decreasing_by
     rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
     omega
 
-private def findTxBumpLoop (expectedKeyPtr multisigKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 27) b
-  let outPtr := buf + 56
-  let slices := buf + 88
-  let rc ← sha256 slices 7 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] private def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 200
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8)  Seeds.tagTx0
-  rawStoreU16 (buf + 16) Seeds.tagTx1
-  rawStoreU8  (buf + 18) Seeds.tagTx2
-  rawStoreU64 (buf + 19) txIdx
-  Geppetto.Pda.writePdaMarker (buf + 28)
-  let slices := buf + 88
-  Geppetto.Pda.writeShaSlice slices 0 buf 8
-  Geppetto.Pda.writeShaSlice slices 1 multisigKeyPtr 32
-  Geppetto.Pda.writeShaSlice slices 2 (buf + 8) 11
-  Geppetto.Pda.writeShaSlice slices 3 (buf + 19) 8
-  Geppetto.Pda.writeShaSlice slices 4 (buf + 27) 1
-  Geppetto.Pda.writeShaSlice slices 5 progIdPtr 32
-  Geppetto.Pda.writeShaSlice slices 6 (buf + 28) 21
-  findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf 255
+@[noinline] private def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalTransactionBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
 
 /-- `config_transaction_create`
     Accounts:
@@ -426,10 +357,10 @@ decreasing_by
   let space : UInt64 := 8 + 32 + 32 + 8 + 1 + actionsByteLen
 
   let curLen ← AccountView.dataLen txAcc
-  if curLen == 0 then
-    initTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr txAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
 
   let txPtr := AccountView.dataPtr txAcc
   rawStoreU64 (txPtr + ConfigTxAcc.offDisc) Discriminators.accConfigTransaction
@@ -706,6 +637,8 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + ConfigTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + ConfigTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + ConfigTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let propTxIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
   SolanaM.require (txIdx == propTxIdx) Errors.transactionNotMatchingProposal
 
@@ -778,9 +711,12 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + ConfigTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + ConfigTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + ConfigTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
   let isStale := txIdx ≤ staleIdx
 
+  let _ ← Seeds.findCanonicalProposalBump (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) progId txIdx
   let propLen ← AccountView.dataLen proposal
   if propLen == 0 then
     SolanaM.require isStale Errors.invalidProposalStatus

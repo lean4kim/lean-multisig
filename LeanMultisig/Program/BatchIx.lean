@@ -81,28 +81,10 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   Seeds.writeShaSlice slices 6 (buf + 48) 1
   Seeds.writeShaSlice slices 7 progIdPtr 32
   Seeds.writeShaSlice slices 8 (buf + 49) 21
-  findBatchTxBumpLoop2 expectedKeyPtr progIdPtr buf 255
-where
-  findBatchTxBumpLoop2 (expectedKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-    rawStoreU8 (buf + 48) b
-    let outPtr := buf + 72
-    let slices := buf + 104
-    let rc ← sha256 slices 9 outPtr
-    SolanaM.require (rc == 0) Errors.invalidAccount
-    let eq ← pubkeyEq expectedKeyPtr outPtr
-    if eq then return b
-    if h : b == 0 then SolanaM.fail Err.invalidSeeds
-    else findBatchTxBumpLoop2 expectedKeyPtr progIdPtr buf (b - 1)
-  termination_by b.toNat
-  decreasing_by
-    have hne : b ≠ 0 := by intro h0; simp [h0] at h
-    have h1 : (1 : UInt8).toNat = 1 := rfl
-    have hpos : 0 < b.toNat := by
-      have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-      omega
-    change (b - 1).toNat < b.toNat
-    rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-    omega
+  let b ← Seeds.findCanonicalBumpLoop slices 9 (buf + 48) (buf + 72) 255
+  let eq ← pubkeyEq expectedKeyPtr (buf + 72)
+  SolanaM.require eq Err.invalidSeeds
+  return b
 
 @[noinline] private def initBatchTxPda
     (sysProg rentPayer batchTxAcc multisig : AccountView)
@@ -149,7 +131,8 @@ where
   let eqMs ← pubkeyEq (bPtr + BatchAcc.offMultisig) multisigKeyPtr
   SolanaM.require eqMs Errors.transactionForAnotherMultisig
   let batchIdx ← rawLoadU64 (bPtr + BatchAcc.offIndex)
-  let _ ← findTxBump (AccountView.keyPtr batch) multisigKeyPtr batchIdx progId
+  let batchBump ← rawLoadU8 (bPtr + BatchAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr batch) multisigKeyPtr progId batchIdx batchBump
   return batchIdx
 
 /-- `batch_create`
@@ -186,10 +169,10 @@ where
   let vaultBump ← findVaultBump (AccountView.keyPtr multisig) progId vaultIndex
 
   let curLen ← AccountView.dataLen batch
-  if curLen == 0 then
-    initVaultTxPda sysProg rentPayer batch multisig progId newTxIdx BatchAcc.spaceSize batchBump
-  else
-    SolanaM.require (curLen ≥ BatchAcc.spaceSize) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr batch)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initVaultTxPda sysProg rentPayer batch multisig progId newTxIdx BatchAcc.spaceSize batchBump
 
   let bPtr := AccountView.dataPtr batch
   rawStoreU64 (bPtr + BatchAcc.offDisc) Discriminators.accBatch
@@ -255,10 +238,10 @@ where
   let txBump ← findBatchTxBump (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) batchIdx newSize progId
   let space : UInt64 := BatchTxAcc.offEphemBumps + ephemSigners.toUInt64 + vaultMsgSize
   let curLen ← AccountView.dataLen txAcc
-  if curLen == 0 then
-    initBatchTxPda sysProg rentPayer txAcc multisig progId batchIdx newSize space txBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr txAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initBatchTxPda sysProg rentPayer txAcc multisig progId batchIdx newSize space txBump
 
   let txPtr := AccountView.dataPtr txAcc
   rawStoreU64 (txPtr + BatchTxAcc.offDisc) Discriminators.accVaultBatchTransaction
@@ -267,14 +250,13 @@ where
   deriveEphemBumps (AccountView.keyPtr batch) progId (txPtr + BatchTxAcc.offEphemBumps) ephemSigners
   writeVaultTxMsg (txPtr + BatchTxAcc.offEphemBumps + ephemSigners.toUInt64) msgPtr
 
-/-- `batch_execute_transaction`
-    Accounts: `multisig`, `member` (signer), `proposal` (mut), `batch` (mut), `transaction` (`VaultBatchTransaction`), `remaining_accounts...`
--/
 @[noinline] def batchExecuteTransaction (input a0 : AccountView) (progId : Ptr) : SolanaM Unit := do
   let allAccsPtr ← stackAlloc 288
   let sbuf ← stackAlloc 480
   let tagBuf ← stackAlloc 48
   let cpiBuf ← stackAlloc 2368
+  let pdaKeysPtr := cpiBuf
+  let ebuf := cpiBuf + 160
   let totalAccs ← Input.numAccounts input
   SolanaM.require (totalAccs ≥ 5) Err.notEnoughAccountKeys
   let multisig := a0
@@ -351,8 +333,8 @@ where
     verifyLookupsLoop txPtr txLen lookupsOff 0 numLookups lutAccsPtr msgAccsPtr numKeys (numKeys + totalWritableLookups)
 
   let vaultIndex ← rawLoadU8 (bPtr + BatchAcc.offVaultIdx)
-  let storedVaultBump ← rawLoadU8 (bPtr + BatchAcc.offVaultBmp)
-  let vaultBump ← findVaultBumpForRem (AccountView.keyPtr multisig) progId msgAccsPtr numMsgAccs vaultIndex storedVaultBump
+  let vaultBump ← rawLoadU8 (bPtr + BatchAcc.offVaultBmp)
+  deriveVaultKeyWithBump (AccountView.keyPtr multisig) progId pdaKeysPtr vaultIndex vaultBump
   rawStoreU64 tagBuf Seeds.tagMultisig
   rawStoreU32 (tagBuf + 8) Seeds.tagVault0
   rawStoreU8  (tagBuf + 12) Seeds.tagVault1
@@ -374,14 +356,18 @@ where
   if ephemLen > 0 then
     rawStoreU64 (tagBuf + 24) tagEphem0
     rawStoreU64 (tagBuf + 32) tagEphem1
-    writeEphemSignersLoop (txPtr + BatchTxAcc.offEphemBumps) (AccountView.keyPtr batch) progId msgAccsPtr numMsgAccs sbuf tagBuf 0 ephemLen.toUInt64
+    writeEphemSignersLoop (txPtr + BatchTxAcc.offEphemBumps) (AccountView.keyPtr batch) progId pdaKeysPtr sbuf tagBuf ebuf 0 ephemLen.toUInt64
 
-  execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr batch) signersArrPtr cpiBuf
+  -- C1: Bind all resolved static accounts, writability, and signer privileges before CPI
+  validateMsgAccounts (txPtr + off4) msgAccsPtr pdaKeysPtr numKeys totalWritableLookups numMsgAccs (1 + ephemLen.toUInt64) numSigners numWritableSigned numWritableUnsigned 0
 
+  -- Update execution state before CPI (prevents self-CPI reentrancy)
   rawStoreU32 (bPtr + BatchAcc.offExecIdx) nextExecIdx
   if nextExecIdx == batchSize then
     rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
     rawStoreU64 (propPtr + ProposalAcc.offTs) now
+
+  execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr batch) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
 
 /-- `vault_batch_transaction_account_close`
     Accounts: `multisig`, `proposal`, `batch` (mut), `transaction` (mut, last in batch), `rent_collector` (mut), `system_program`
@@ -416,8 +402,15 @@ where
   SolanaM.require (batchIdx == propTxIdx) Errors.transactionNotMatchingProposal
 
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
+  let isStale := batchIdx ≤ staleIdx
   let st ← rawLoadU8 (propPtr + ProposalAcc.offStatus)
-  let canClose := (batchIdx ≤ staleIdx) || (st == ProposalAcc.statusExecuted) || (st == ProposalAcc.statusRejected) || (st == ProposalAcc.statusCancelled)
+  let canClose :=
+    if st == ProposalAcc.statusRejected || st == ProposalAcc.statusExecuted || st == ProposalAcc.statusCancelled then
+      true
+    else if st == ProposalAcc.statusDraft || st == ProposalAcc.statusActive then
+      isStale
+    else
+      false -- Approved / Executing batches cannot be closed
   SolanaM.require canClose Errors.invalidProposalStatus
 
   let batchSize ← rawLoadU32 (bPtr + BatchAcc.offSize)
@@ -454,22 +447,33 @@ where
   let rcEq ← pubkeyEq (AccountView.keyPtr rentCollector) (msPtr + 95)
   SolanaM.require rcEq Errors.invalidAccount
 
-  let _propBumpOff ← ProposalAcc.validateAndBumpOff proposal (AccountView.keyPtr multisig) progId
-  let propPtr := AccountView.dataPtr proposal
   let batchIdx ← requireValidBatch batch (AccountView.keyPtr multisig) progId
   let bPtr := AccountView.dataPtr batch
-  let propTxIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
-  SolanaM.require (batchIdx == propTxIdx) Errors.transactionNotMatchingProposal
-
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
-  let st ← rawLoadU8 (propPtr + ProposalAcc.offStatus)
-  let canClose := (batchIdx ≤ staleIdx) || (st == ProposalAcc.statusExecuted) || (st == ProposalAcc.statusRejected) || (st == ProposalAcc.statusCancelled)
-  SolanaM.require canClose Errors.invalidProposalStatus
-
+  let isStale := batchIdx ≤ staleIdx
   let batchSize ← rawLoadU32 (bPtr + BatchAcc.offSize)
   SolanaM.require (batchSize == 0) Errors.batchNotEmpty
 
+  let _ ← Seeds.findCanonicalProposalBump (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) progId batchIdx
+  let propLen ← AccountView.dataLen proposal
+  if propLen == 0 then
+    SolanaM.require isStale Errors.invalidProposalStatus
+  else
+    let _propBumpOff ← ProposalAcc.validateAndBumpOff proposal (AccountView.keyPtr multisig) progId
+    let propPtr := AccountView.dataPtr proposal
+    let propTxIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
+    SolanaM.require (batchIdx == propTxIdx) Errors.transactionNotMatchingProposal
+    let st ← rawLoadU8 (propPtr + ProposalAcc.offStatus)
+    let canClose :=
+      if st == ProposalAcc.statusRejected || st == ProposalAcc.statusExecuted || st == ProposalAcc.statusCancelled then
+        true
+      else if st == ProposalAcc.statusDraft || st == ProposalAcc.statusActive then
+        isStale
+      else
+        false -- Approved / Executing batches cannot be closed
+    SolanaM.require canClose Errors.invalidProposalStatus
+    closeAccount proposal rentCollector
+
   closeAccount batch rentCollector
-  closeAccount proposal rentCollector
 
 end LeanMultisig.Program.BatchIx

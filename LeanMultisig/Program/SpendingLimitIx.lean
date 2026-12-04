@@ -44,27 +44,6 @@ abbrev tagSpendingLimit0 : UInt64 := 0x676e69646e657073
 abbrev tagSpendingLimit1 : UInt32 := 0x6d696c5f
 abbrev tagSpendingLimit2 : UInt16 := 0x7469
 
-private def findSlBumpLoop (expectedKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 22) b
-  let outPtr := buf + 48
-  let slices := buf + 80
-  let rc ← sha256 slices 7 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findSlBumpLoop expectedKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
 @[noinline] def findSpendingLimitBump
     (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 192
@@ -73,6 +52,7 @@ decreasing_by
   rawStoreU32 (buf + 16) tagSpendingLimit1
   rawStoreU16 (buf + 20) tagSpendingLimit2
   Seeds.writePdaMarker (buf + 23)
+  let outPtr := buf + 48
   let slices := buf + 80
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 multisigKeyPtr 32
@@ -81,7 +61,53 @@ decreasing_by
   Seeds.writeShaSlice slices 4 (buf + 22) 1
   Seeds.writeShaSlice slices 5 progIdPtr 32
   Seeds.writeShaSlice slices 6 (buf + 23) 21
-  findSlBumpLoop expectedKeyPtr progIdPtr buf 255
+  let b ← Seeds.findCanonicalBumpLoop slices 7 (buf + 22) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
+
+/-- Derive canonical `SpendingLimit` PDA address into `outKeyPtr`, returning `bump`. -/
+@[noinline] def deriveCanonicalSpendingLimitAddress
+    (multisigKeyPtr createKeyPtr progIdPtr outKeyPtr : Ptr) : SolanaM UInt8 := do
+  let buf ← stackAlloc 160
+  rawStoreU64 buf Seeds.tagMultisig
+  rawStoreU64 (buf + 8) tagSpendingLimit0
+  rawStoreU32 (buf + 16) tagSpendingLimit1
+  rawStoreU16 (buf + 20) tagSpendingLimit2
+  Seeds.writePdaMarker (buf + 23)
+  let slices := buf + 48
+  Seeds.writeShaSlice slices 0 buf 8
+  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
+  Seeds.writeShaSlice slices 2 (buf + 8) 14
+  Seeds.writeShaSlice slices 3 createKeyPtr 32
+  Seeds.writeShaSlice slices 4 (buf + 22) 1
+  Seeds.writeShaSlice slices 5 progIdPtr 32
+  Seeds.writeShaSlice slices 6 (buf + 23) 21
+  Seeds.findCanonicalBumpLoop slices 7 (buf + 22) outKeyPtr 255
+
+/-- Verify `SpendingLimit` PDA against its stored `bump`. -/
+@[noinline] def verifySpendingLimitPda
+    (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) (bump : UInt8) : SolanaM Unit := do
+  let buf ← stackAlloc 192
+  rawStoreU64 buf Seeds.tagMultisig
+  rawStoreU64 (buf + 8) tagSpendingLimit0
+  rawStoreU32 (buf + 16) tagSpendingLimit1
+  rawStoreU16 (buf + 20) tagSpendingLimit2
+  rawStoreU8 (buf + 22) bump
+  Seeds.writePdaMarker (buf + 23)
+  let outPtr := buf + 48
+  let slices := buf + 80
+  Seeds.writeShaSlice slices 0 buf 8
+  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
+  Seeds.writeShaSlice slices 2 (buf + 8) 14
+  Seeds.writeShaSlice slices 3 createKeyPtr 32
+  Seeds.writeShaSlice slices 4 (buf + 22) 1
+  Seeds.writeShaSlice slices 5 progIdPtr 32
+  Seeds.writeShaSlice slices 6 (buf + 23) 21
+  let rc ← sha256 slices 7 outPtr
+  SolanaM.require (rc == 0) Errors.invalidAccount
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
 
 @[noinline] def initSpendingLimitPda
     (sysProg rentPayer slAcc multisig : AccountView)
@@ -238,6 +264,34 @@ decreasing_by
   rawStoreU32 (slPtr + destLenOff) destLenU32
   copyFwd (slPtr + destLenOff + 4) (ixPtr + off7) destBytes 0
 
+/-- Shared `SpendingLimit` validator: owner, min size, discriminator, `multisig` link, and PDA. -/
+@[noinline] def requireSpendingLimitFor
+    (slAcc multisig : AccountView) (progId : Ptr) : SolanaM Unit := do
+  let slOwned ← pubkeyEq (AccountView.ownerPtr slAcc) progId
+  SolanaM.require slOwned Errors.illegalAccountOwner
+  let slLen ← AccountView.dataLen slAcc
+  SolanaM.require (slLen ≥ SpendingAcc.offMembers + 4) Err.invalidAccountData
+  let slDisc ← AccountView.readDataU64 slAcc SpendingAcc.offDisc
+  SolanaM.require (slDisc == Discriminators.accSpendingLimit) Err.invalidAccountData
+  let slPtr := AccountView.dataPtr slAcc
+  let msEq ← pubkeyEq (slPtr + SpendingAcc.offMultisig) (AccountView.keyPtr multisig)
+  SolanaM.require msEq Errors.invalidAccount
+  let slBump ← rawLoadU8 (slPtr + SpendingAcc.offBump)
+  verifySpendingLimitPda (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) (slPtr + SpendingAcc.offCreateKey) progId slBump
+
+/-- Check whether `tokProg` is executable SPL Token or Token-2022. -/
+@[inline] private def requireTokenProgram (tokProg : AccountView) : SolanaM Unit := do
+  let isExec ← AccountView.isExecutable tokProg
+  SolanaM.require isExec Errors.invalidAccount
+  let p := AccountView.keyPtr tokProg
+  let w0 ← rawLoadU64 p
+  let w1 ← rawLoadU64 (p + 8)
+  let w2 ← rawLoadU64 (p + 16)
+  let w3 ← rawLoadU64 (p + 24)
+  let isSpl := w0 == 0x93a165d7e1f6dd06 && w1 == 0x0ac79ebce46e1cbd9 && w2 == 0x91375b5fed85b41c && w3 == 0xa900ff7e85f58c3a
+  let is2022 := w0 == 0xde8f75eee1f6dd06 && w1 == 0xdacd6ce4bc5d4218 && w2 == 0x270db9834dfc1ab6 && w3 == 0xfc8ba1d828f9bdfe
+  SolanaM.require (isSpl || is2022) Errors.invalidAccount
+
 /-- `multisig_remove_spending_limit` (Controlled Multisig)
     Accounts: `multisig`, `config_authority` (signer), `spending_limit` (mut), `rent_collector` (mut)
 -/
@@ -258,15 +312,9 @@ decreasing_by
   let authEq ← pubkeyEq (msPtr + MultisigAcc.offConfigAuthority) (AccountView.keyPtr configAuth)
   SolanaM.require authEq Errors.unauthorized
 
-  let slOwned ← pubkeyEq (AccountView.ownerPtr slAcc) progId
-  SolanaM.require slOwned Errors.illegalAccountOwner
-  let slLen ← AccountView.dataLen slAcc
-  SolanaM.require (slLen ≥ SpendingAcc.offMembers + 4) Err.invalidAccountData
-  let slDisc ← AccountView.readDataU64 slAcc SpendingAcc.offDisc
-  SolanaM.require (slDisc == Discriminators.accSpendingLimit) Err.invalidAccountData
-  let slPtr := AccountView.dataPtr slAcc
-  let msEq ← pubkeyEq (slPtr + SpendingAcc.offMultisig) (AccountView.keyPtr multisig)
-  SolanaM.require msEq Errors.invalidAccount
+  requireSpendingLimitFor slAcc multisig progId
+  let aliased ← pubkeyEq (AccountView.keyPtr slAcc) (AccountView.keyPtr rentCollector)
+  SolanaM.require (!aliased) Errors.invalidAccount
 
   closeAccount slAcc rentCollector
 
@@ -305,16 +353,9 @@ decreasing_by
   AccountView.requireWritable destination
 
   let _msBumpOff ← MultisigAcc.validateAndBumpOff multisig progId
-  let slOwned ← pubkeyEq (AccountView.ownerPtr slAcc) progId
-  SolanaM.require slOwned Errors.illegalAccountOwner
-  let slLen ← AccountView.dataLen slAcc
-  SolanaM.require (slLen ≥ SpendingAcc.offMembers + 4) Err.invalidAccountData
-  let slDisc ← AccountView.readDataU64 slAcc SpendingAcc.offDisc
-  SolanaM.require (slDisc == Discriminators.accSpendingLimit) Err.invalidAccountData
+  requireSpendingLimitFor slAcc multisig progId
   let slPtr := AccountView.dataPtr slAcc
-  let msEq ← pubkeyEq (slPtr + SpendingAcc.offMultisig) (AccountView.keyPtr multisig)
-  SolanaM.require msEq Errors.invalidAccount
-  let _ ← findSpendingLimitBump (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) (slPtr + SpendingAcc.offCreateKey) progId
+  let slLen ← AccountView.dataLen slAcc
 
   let memLenU32 ← rawLoadU32 (slPtr + SpendingAcc.offMembersLen)
   let memLen := memLenU32.toUInt64
@@ -355,11 +396,7 @@ decreasing_by
   rawStoreU64 (slPtr + SpendingAcc.offRemaining) (remAmt - useAmount)
 
   let vaultIndex ← rawLoadU8 (slPtr + SpendingAcc.offVaultIdx)
-  -- Derive canonical Vault PDA bump matching `vault` account key
-  let vaultBump ← findVaultBump (AccountView.keyPtr multisig) progId vaultIndex
-  -- Note: `findVaultBump` finds first sha256==0; check it matches `vault` (or search via 1-elem array)
-  rawStoreU64 sbuf vault
-  let exactVaultBump ← findVaultBumpForRem (AccountView.keyPtr multisig) progId sbuf 1 vaultIndex vaultBump
+  let exactVaultBump ← Seeds.findCanonicalVaultBump (AccountView.keyPtr vault) (AccountView.keyPtr multisig) progId vaultIndex
 
   rawStoreU64 tagBuf Seeds.tagMultisig
   rawStoreU32 (tagBuf + 8) Seeds.tagVault0
@@ -372,8 +409,9 @@ decreasing_by
   if isSol then
     SolanaM.require (totalAccs ≥ 6) Errors.missingAccount
     let sysProg ← AccountView.nextCursor destination
-    let isSysMissing ← pubkeyEq (AccountView.keyPtr sysProg) progId
-    SolanaM.require (!isSysMissing) Errors.missingAccount
+    requireSystemProgram sysProg
+    let aliased ← pubkeyEq (AccountView.keyPtr vault) (AccountView.keyPtr destination)
+    SolanaM.require (!aliased) Errors.invalidDestination
     SolanaM.require (decimals == 9) Errors.decimalsMismatch
 
     let metas := cpiBuf + 40
@@ -395,12 +433,33 @@ decreasing_by
     let vaultAta ← AccountView.nextCursor mint
     let destAta ← AccountView.nextCursor vaultAta
     let tokProg ← AccountView.nextCursor destAta
-    let mintMiss ← pubkeyEq (AccountView.keyPtr mint) progId
-    SolanaM.require (!mintMiss) Errors.missingAccount
+    requireTokenProgram tokProg
     let mintEq ← pubkeyEq (AccountView.keyPtr mint) (slPtr + SpendingAcc.offMint)
     SolanaM.require mintEq Errors.invalidMint
+    let mintOwned ← pubkeyEq (AccountView.ownerPtr mint) (AccountView.keyPtr tokProg)
+    SolanaM.require mintOwned Errors.illegalAccountOwner
     AccountView.requireWritable vaultAta
     AccountView.requireWritable destAta
+    let vaultAtaOwned ← pubkeyEq (AccountView.ownerPtr vaultAta) (AccountView.keyPtr tokProg)
+    SolanaM.require vaultAtaOwned Errors.illegalAccountOwner
+    let destAtaOwned ← pubkeyEq (AccountView.ownerPtr destAta) (AccountView.keyPtr tokProg)
+    SolanaM.require destAtaOwned Errors.illegalAccountOwner
+    let ataAlias ← pubkeyEq (AccountView.keyPtr vaultAta) (AccountView.keyPtr destAta)
+    SolanaM.require (!ataAlias) Errors.invalidDestination
+    let vaultAtaLen ← AccountView.dataLen vaultAta
+    SolanaM.require (vaultAtaLen ≥ 165) Err.invalidAccountData
+    let destAtaLen ← AccountView.dataLen destAta
+    SolanaM.require (destAtaLen ≥ 165) Err.invalidAccountData
+    let vaultAtaPtr := AccountView.dataPtr vaultAta
+    let destAtaPtr := AccountView.dataPtr destAta
+    let vMintEq ← pubkeyEq vaultAtaPtr (AccountView.keyPtr mint)
+    SolanaM.require vMintEq Errors.invalidMint
+    let vOwnerEq ← pubkeyEq (vaultAtaPtr + 32) (AccountView.keyPtr vault)
+    SolanaM.require vOwnerEq Errors.invalidAccount
+    let dMintEq ← pubkeyEq destAtaPtr (AccountView.keyPtr mint)
+    SolanaM.require dMintEq Errors.invalidMint
+    let dOwnerEq ← pubkeyEq (destAtaPtr + 32) (AccountView.keyPtr destination)
+    SolanaM.require dOwnerEq Errors.invalidDestination
 
     -- SPL Token / Token-2022 `TransferChecked` (opcode = 12, amount: u64, decimals: u8)
     let metas := cpiBuf + 40

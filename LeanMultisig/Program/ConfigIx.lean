@@ -14,6 +14,7 @@ import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
 import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.SpendingLimitIx
+import LeanMultisig.Program.ProgramConfigIx
 
 namespace LeanMultisig.Program.ConfigIx
 
@@ -23,45 +24,12 @@ open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 open LeanMultisig.Program.VaultIx
 open LeanMultisig.Program.SpendingLimitIx
+open LeanMultisig.Program.ProgramConfigIx
 
 abbrev MAX_TIME_LOCK_U32 : UInt32 := 3 * 30 * 24 * 60 * 60
 
-/-- Find bump `b` in `[255..0]` such that `PDA(["multisig", "multisig", createKey, b]) == multisigKey`. -/
-private def findMultisigBumpLoop
-    (expectedKeyPtr createKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  -- buf: [0..8] "multisig", [8] bump, [9..30] marker, [32..64] out, [64..160] slices
-  rawStoreU8 (buf + 8) b
-  let outPtr := buf + 32
-  let slices := buf + 64
-  let rc ← sha256 slices 6 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findMultisigBumpLoop expectedKeyPtr createKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] private def findMultisigBump (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 160
-  rawStoreU64 buf Seeds.tagMultisig
-  Seeds.writePdaMarker (buf + 9)
-  let slices := buf + 64
-  Seeds.writeShaSlice slices 0 buf 8
-  Seeds.writeShaSlice slices 1 buf 8
-  Seeds.writeShaSlice slices 2 createKeyPtr 32
-  Seeds.writeShaSlice slices 3 (buf + 8) 1
-  Seeds.writeShaSlice slices 4 progIdPtr 32
-  Seeds.writeShaSlice slices 5 (buf + 9) 21
-  findMultisigBumpLoop expectedKeyPtr createKeyPtr progIdPtr buf 255
+@[noinline] private def findMultisigBump (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalMultisigBump expectedKeyPtr createKeyPtr progIdPtr
 
 /-- Insertion-sort `members` (`33` bytes each) in-place inside `[base .. base + count * 33)`. -/
 private def insertMemberInPlace (base tmp : Ptr) (j : UInt32) : SolanaM Unit := do
@@ -219,9 +187,10 @@ decreasing_by
       `config_authority: Option<Pubkey>`, `threshold: u16`, `members: Vec<Member>`,
       `time_lock: u32`, `rent_collector: Option<Pubkey>`, `memo: Option<String>`
 -/
-@[noinline] def multisigCreateV2 (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
-  let _programConfig := a0
-  let treasury ← AccountView.nextCursor a0
+@[noinline] def multisigCreateV2 (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64)
+    (enforceFee : Bool := true) : SolanaM Unit := do
+  let programConfig := a0
+  let treasury ← AccountView.nextCursor programConfig
   let multisig ← AccountView.nextCursor treasury
   let createKey ← AccountView.nextCursor multisig
   let creator ← AccountView.nextCursor createKey
@@ -231,6 +200,17 @@ decreasing_by
   AccountView.requireSigner createKey
   AccountView.requireSigner creator
   AccountView.requireWritable creator
+
+  if enforceFee then
+    requireValidProgramConfig programConfig progId
+    let pcPtr := AccountView.dataPtr programConfig
+    let tresEq ← pubkeyEq (AccountView.keyPtr treasury) (pcPtr + ProgramConfigIx.offTreasury)
+    SolanaM.require tresEq Errors.invalidAccount
+    let fee ← rawLoadU64 (pcPtr + ProgramConfigIx.offFee)
+    if fee > 0 then
+      AccountView.requireWritable treasury
+      requireSystemProgram sysProg
+      LeanSVM.CPI.systemTransfer sysProg creator treasury fee
 
   -- Parse args starting at offset 8
   let (hasAuth, authPtr, off1) ← Borsh.readOptionPubkey ixPtr ixLen 8
@@ -250,12 +230,12 @@ decreasing_by
   let bump ← findMultisigBump (AccountView.keyPtr multisig) (AccountView.keyPtr createKey) progId
   let space : UInt64 := 8 + 32 + 32 + 2 + 4 + 8 + 8 + 1 + 32 + 1 + 4 + membersBytes
 
-  -- Allocate & assign if uninitialized
+  -- Allocate & assign only if uninitialized (C3: no reinitialization of live multisig)
   let curLen ← AccountView.dataLen multisig
-  if curLen == 0 then
-    initMultisigPda sysProg creator multisig createKey progId space bump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr multisig)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initMultisigPda sysProg creator multisig createKey progId space bump
 
   -- Write Multisig Borsh state
   let dPtr := AccountView.dataPtr multisig
@@ -336,44 +316,8 @@ decreasing_by
     rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
     omega
 
-private def findTxBumpLoop (expectedKeyPtr multisigKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 27) b
-  let outPtr := buf + 56
-  let slices := buf + 88
-  let rc ← sha256 slices 7 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] private def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 200
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8)  Seeds.tagTx0
-  rawStoreU16 (buf + 16) Seeds.tagTx1
-  rawStoreU8  (buf + 18) Seeds.tagTx2
-  rawStoreU64 (buf + 19) txIdx
-  Seeds.writePdaMarker (buf + 28)
-  let slices := buf + 88
-  Seeds.writeShaSlice slices 0 buf 8
-  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
-  Seeds.writeShaSlice slices 2 (buf + 8) 11
-  Seeds.writeShaSlice slices 3 (buf + 19) 8
-  Seeds.writeShaSlice slices 4 (buf + 27) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 28) 21
-  findTxBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf 255
+@[noinline] private def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalTransactionBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
 
 /-- `config_transaction_create`
     Accounts:
@@ -425,10 +369,10 @@ decreasing_by
   let space : UInt64 := 8 + 32 + 32 + 8 + 1 + actionsByteLen
 
   let curLen ← AccountView.dataLen txAcc
-  if curLen == 0 then
-    initTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr txAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
 
   let txPtr := AccountView.dataPtr txAcc
   rawStoreU64 (txPtr + ConfigTxAcc.offDisc) Discriminators.accConfigTransaction
@@ -457,64 +401,6 @@ decreasing_by
   else if oldTag == 1 && hasNew then
     pubkeyCopy (msPtr + 95) newRcPtr
 
-@[noinline] private def findSlAccByCreateKeyLoop
-    (remAccsPtr numRem multisigKeyPtr createKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM (AccountView × UInt8) := do
-  rawStoreU8 (buf + 22) b
-  let outPtr := buf + 48
-  let slices := buf + 80
-  let rc ← sha256 slices 7 outPtr
-  if rc == 0 then
-    let rec scan (i : UInt64) : SolanaM (Option AccountView) := do
-      if h : i < numRem then
-        let acc ← rawLoadU64 (remAccsPtr + i * 8)
-        let eq ← pubkeyEq (AccountView.keyPtr acc) outPtr
-        if eq then return some acc
-        scan (i + 1)
-      else
-        return none
-    termination_by numRem.toNat - i.toNat
-    decreasing_by
-      have hlt : i.toNat < numRem.toNat := UInt64.lt_iff_toNat_lt.mp h
-      have h1 : (1 : UInt64).toNat = 1 := rfl
-      have hsz : numRem.toNat < UInt64.size := numRem.toBitVec.isLt
-      have hszVal : UInt64.size = 18446744073709551616 := rfl
-      have hadd : (i + 1).toNat = i.toNat + 1 := by
-        rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
-      omega
-    match ← scan 0 with
-    | some acc => return (acc, b)
-    | none => pure ()
-  if h : b == 0 then SolanaM.fail Errors.missingAccount
-  else findSlAccByCreateKeyLoop remAccsPtr numRem multisigKeyPtr createKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
-@[noinline] private def findSlAccByCreateKey
-    (remAccsPtr numRem multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM (AccountView × UInt8) := do
-  let buf ← stackAlloc 192
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8) tagSpendingLimit0
-  rawStoreU32 (buf + 16) tagSpendingLimit1
-  rawStoreU16 (buf + 20) tagSpendingLimit2
-  Seeds.writePdaMarker (buf + 23)
-  let slices := buf + 80
-  Seeds.writeShaSlice slices 0 buf 8
-  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
-  Seeds.writeShaSlice slices 2 (buf + 8) 14
-  Seeds.writeShaSlice slices 3 createKeyPtr 32
-  Seeds.writeShaSlice slices 4 (buf + 22) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 23) 21
-  findSlAccByCreateKeyLoop remAccsPtr numRem multisigKeyPtr createKeyPtr progIdPtr buf 255
-
 private def findAccByKey (remAccsPtr keyPtr : Ptr) (i n : UInt64) : SolanaM AccountView := do
   if h : i < n then
     let acc ← rawLoadU64 (remAccsPtr + i * 8)
@@ -532,6 +418,13 @@ decreasing_by
   have hadd : (i + 1).toNat = i.toNat + 1 := by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
+
+@[noinline] private def findSlAccByCreateKey
+    (remAccsPtr numRem multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM (AccountView × UInt8) := do
+  let outKeyPtr ← stackAlloc 32
+  let slBump ← deriveCanonicalSpendingLimitAddress multisigKeyPtr createKeyPtr progIdPtr outKeyPtr
+  let slAcc ← findAccByKey remAccsPtr outKeyPtr 0 numRem
+  return (slAcc, slBump)
 
 @[noinline] private def applyAddSpendingLimit
     (multisig : AccountView) (txPtr txLen off1 : Ptr) (totalAccs : UInt64) (allAccsPtr progId : Ptr) (now : UInt64) : SolanaM UInt64 := do
@@ -560,10 +453,10 @@ decreasing_by
   AccountView.requireWritable slAcc
   let space : UInt64 := SpendingAcc.offMembers + memBytes + 4 + destBytes
   let curLen ← AccountView.dataLen slAcc
-  if curLen == 0 then
-    initSpendingLimitPda sysProg rentPayer slAcc multisig createKeyPtr progId space slBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr slAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initSpendingLimitPda sysProg rentPayer slAcc multisig createKeyPtr progId space slBump
   let slPtr := AccountView.dataPtr slAcc
   rawStoreU64 (slPtr + SpendingAcc.offDisc) Discriminators.accSpendingLimit
   pubkeyCopy (slPtr + SpendingAcc.offMultisig) (AccountView.keyPtr multisig)
@@ -639,12 +532,16 @@ decreasing_by
     else if tag == 5 then -- RemoveSpendingLimit
       SolanaM.require (totalAccs ≥ 5) Errors.missingAccount
       let rentPayer ← rawLoadU64 (allAccsPtr + 32)
+      AccountView.requireSigner rentPayer
       AccountView.requireWritable rentPayer
       let remAccsPtr := if totalAccs ≥ 6 then allAccsPtr + 48 else allAccsPtr + 40
       let numRem := if totalAccs ≥ 6 then totalAccs - 6 else totalAccs - 5
       SolanaM.require (off1 + 32 ≤ txLen) Err.borshIoError
       let slAcc ← findAccByKey remAccsPtr (txPtr + off1) 0 numRem
       AccountView.requireWritable slAcc
+      requireSpendingLimitFor slAcc multisig progId
+      let aliased ← pubkeyEq (AccountView.keyPtr slAcc) (AccountView.keyPtr rentPayer)
+      SolanaM.require (!aliased) Errors.invalidAccount
       closeAccount slAcc rentPayer
       applyActionsLoop multisig txPtr txLen (off1 + 32) (rem - 1) tmp totalAccs allAccsPtr progId now
     else if tag == 6 then -- SetRentCollector
@@ -705,6 +602,8 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + ConfigTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + ConfigTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + ConfigTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let propTxIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
   SolanaM.require (txIdx == propTxIdx) Errors.transactionNotMatchingProposal
 
@@ -777,9 +676,12 @@ decreasing_by
   let txMsEq ← pubkeyEq (txPtr + ConfigTxAcc.offMultisig) (AccountView.keyPtr multisig)
   SolanaM.require txMsEq Errors.transactionForAnotherMultisig
   let txIdx ← rawLoadU64 (txPtr + ConfigTxAcc.offIndex)
+  let txBump ← rawLoadU8 (txPtr + ConfigTxAcc.offBump)
+  Seeds.verifyTransactionPda (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) progId txIdx txBump
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
   let isStale := txIdx ≤ staleIdx
 
+  let _ ← Seeds.findCanonicalProposalBump (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) progId txIdx
   let propLen ← AccountView.dataLen proposal
   if propLen == 0 then
     SolanaM.require isStale Errors.invalidProposalStatus
