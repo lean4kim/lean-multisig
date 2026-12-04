@@ -9,10 +9,13 @@ build/lean_multisig.so: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml le
 spec:
 	$(LAKE) build LeanMultisig
 
+test: build/lean_multisig.so
+	cargo run --release --manifest-path tests/Cargo.toml
+
 proofs:
 	$(LAKE) env lean scripts/Axioms.lean
 
 clean:
 	rm -rf build
 
-.PHONY: spec proofs clean
+.PHONY: spec test proofs clean

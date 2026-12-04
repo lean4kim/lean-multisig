@@ -93,8 +93,9 @@ decreasing_by
   let multisig := a0
   let proposal ← AccountView.nextCursor multisig
   let creator ← AccountView.nextCursor proposal
-  let rentPayer ← AccountView.nextCursor creator
-  let sysProg ← AccountView.nextCursor rentPayer
+  let rentPayerRaw ← AccountView.nextCursor creator
+  let sysProg ← AccountView.nextCursor rentPayerRaw
+  let rentPayer ← AccountView.resolveDup rentPayerRaw 2 creator
   AccountView.requireNonDup multisig
   AccountView.requireNonDup proposal
   AccountView.requireWritable proposal
@@ -173,10 +174,11 @@ decreasing_by
 
 /-- Insert a 32-byte key at `insertPos` inside a Borsh `Vec<Pubkey>` at `vecOff`,
     shifting `[insertPos .. totalEnd)` right by 32 bytes. -/
-private def insertKeyAt
+@[noinline] private def insertKeyAt
     (dPtr vecOff totalEnd : Ptr) (insIdx vecLen : UInt32) (keyPtr : Ptr) (dLen : UInt64) : SolanaM Unit := do
   SolanaM.require (totalEnd + 32 ≤ dLen) Err.accountDataTooSmall
   let insertOff := vecOff + 4 + insIdx.toUInt64 * 32
+  SolanaM.require (totalEnd ≥ insertOff) Err.invalidAccountData
   let tailBytes := totalEnd - insertOff
   if tailBytes > 0 then
     copyBwd (dPtr + insertOff + 32) (dPtr + insertOff) tailBytes
@@ -185,9 +187,10 @@ private def insertKeyAt
 
 /-- Remove a 32-byte key at `remIdx` inside a Borsh `Vec<Pubkey>` at `vecOff`,
     shifting `[remPos + 32 .. totalEnd)` left by 32 bytes. -/
-private def removeKeyAt
+@[noinline] private def removeKeyAt
     (dPtr vecOff totalEnd : Ptr) (remIdx vecLen : UInt32) : SolanaM Unit := do
   let remOff := vecOff + 4 + remIdx.toUInt64 * 32
+  SolanaM.require (totalEnd ≥ remOff + 32) Err.invalidAccountData
   let tailBytes := totalEnd - (remOff + 32)
   if tailBytes > 0 then
     copyFwd (dPtr + remOff) (dPtr + remOff + 32) tailBytes 0
@@ -222,23 +225,28 @@ private def removeKeyAt
   SolanaM.require (txIdx > staleIdx) Errors.staleProposal
 
   let appOff := propBumpOff + 1
-  let (foundA, insIdxA, lenA) ← ProposalAcc.findKeyInVec pPtr appOff (AccountView.keyPtr member)
+  let resA ← ProposalAcc.findKeyInVec pPtr appOff (AccountView.keyPtr member)
+  let foundA := ProposalAcc.vecFound resA
+  let insIdxA := ProposalAcc.vecIdx resA
+  let lenA := ProposalAcc.vecLen resA
   SolanaM.require (!foundA) Errors.alreadyApproved
 
   let rejOff := appOff + 4 + lenA.toUInt64 * 32
-  let (foundR, remIdxR, lenR) ← ProposalAcc.findKeyInVec pPtr rejOff (AccountView.keyPtr member)
+  let resR ← ProposalAcc.findKeyInVec pPtr rejOff (AccountView.keyPtr member)
+  let foundR := ProposalAcc.vecFound resR
+  let remIdxR := ProposalAcc.vecIdx resR
+  let lenR := ProposalAcc.vecLen resR
   let canOff := rejOff + 4 + lenR.toUInt64 * 32
   let lenC ← rawLoadU32 (pPtr + canOff)
   let totalEnd := canOff + 4 + lenC.toUInt64 * 32
 
   -- Remove from rejected if present
-  let totalEnd' :=
+  let totalEnd' ←
     if foundR then
-      totalEnd - 32
+      removeKeyAt pPtr rejOff totalEnd remIdxR lenR
+      pure (totalEnd - 32)
     else
-      totalEnd
-  if foundR then
-    removeKeyAt pPtr rejOff totalEnd remIdxR lenR
+      pure totalEnd
 
   -- Insert into approved
   insertKeyAt pPtr appOff totalEnd' insIdxA lenA (AccountView.keyPtr member) pLen
@@ -278,9 +286,15 @@ private def removeKeyAt
   SolanaM.require (txIdx > staleIdx) Errors.staleProposal
 
   let appOff := propBumpOff + 1
-  let (foundA, remIdxA, lenA) ← ProposalAcc.findKeyInVec pPtr appOff (AccountView.keyPtr member)
+  let resA ← ProposalAcc.findKeyInVec pPtr appOff (AccountView.keyPtr member)
+  let foundA := ProposalAcc.vecFound resA
+  let remIdxA := ProposalAcc.vecIdx resA
+  let lenA := ProposalAcc.vecLen resA
   let rejOff := appOff + 4 + lenA.toUInt64 * 32
-  let (foundR, insIdxR, lenR) ← ProposalAcc.findKeyInVec pPtr rejOff (AccountView.keyPtr member)
+  let resR ← ProposalAcc.findKeyInVec pPtr rejOff (AccountView.keyPtr member)
+  let foundR := ProposalAcc.vecFound resR
+  let insIdxR := ProposalAcc.vecIdx resR
+  let lenR := ProposalAcc.vecLen resR
   SolanaM.require (!foundR) Errors.alreadyRejected
 
   let canOff := rejOff + 4 + lenR.toUInt64 * 32
@@ -335,7 +349,10 @@ private def removeKeyAt
   let rejOff := appOff + 4 + lenA.toUInt64 * 32
   let lenR ← rawLoadU32 (pPtr + rejOff)
   let canOff := rejOff + 4 + lenR.toUInt64 * 32
-  let (foundC, insIdxC, lenC) ← ProposalAcc.findKeyInVec pPtr canOff (AccountView.keyPtr member)
+  let resC ← ProposalAcc.findKeyInVec pPtr canOff (AccountView.keyPtr member)
+  let foundC := ProposalAcc.vecFound resC
+  let insIdxC := ProposalAcc.vecIdx resC
+  let lenC := ProposalAcc.vecLen resC
   SolanaM.require (!foundC) Errors.alreadyCancelled
 
   let totalEnd := canOff + 4 + lenC.toUInt64 * 32

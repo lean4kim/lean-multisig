@@ -371,8 +371,9 @@ decreasing_by
   let multisig := a0
   let txAcc ← AccountView.nextCursor multisig
   let creator ← AccountView.nextCursor txAcc
-  let rentPayer ← AccountView.nextCursor creator
-  let sysProg ← AccountView.nextCursor rentPayer
+  let rentPayerRaw ← AccountView.nextCursor creator
+  let sysProg ← AccountView.nextCursor rentPayerRaw
+  let rentPayer ← AccountView.resolveDup rentPayerRaw 2 creator
   AccountView.requireNonDup multisig
   AccountView.requireWritable multisig
   AccountView.requireNonDup txAcc

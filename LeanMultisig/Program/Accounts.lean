@@ -175,14 +175,18 @@ abbrev statusCancelled : UInt8 := 6
   let st ← rawLoadU8 (dPtr + offStatus)
   if st == statusExecuting then return 49 else return 57
 
+@[inline] private def packVecRes (found : Bool) (idx len : UInt32) : UInt64 :=
+  let fBit : UInt64 := if found then 0x8000000000000000 else 0
+  fBit ||| (idx.toUInt64 <<< 32) ||| len.toUInt64
+
 private def findKeyInVecLoop
-    (base keyPtr : Ptr) (lo hi count : UInt32) (fuel : UInt32) : SolanaM (Bool × UInt32 × UInt32) := do
-  if h : fuel == 0 || lo ≥ hi then return (false, lo, count)
+    (base keyPtr : Ptr) (lo hi count : UInt32) (fuel : UInt32) : SolanaM UInt64 := do
+  if h : fuel == 0 || lo ≥ hi then return packVecRes false lo count
   else
     let mid := lo + ((hi - lo) >>> 1)
     let cmp ← Borsh.pubkeyCmp (base + mid.toUInt64 * 32) keyPtr
     if cmp == 0 then
-      return (true, mid, count)
+      return packVecRes true mid count
     else if cmp == 1 then
       findKeyInVecLoop base keyPtr (mid + 1) hi count (fuel - 1)
     else
@@ -199,12 +203,17 @@ decreasing_by
     rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
     omega
 
-/-- Binary-search a `Vec<Pubkey>` at `vecOff` inside `dPtr`. Returns `(found, idx, vecLen)`. -/
+/-- Binary-search a `Vec<Pubkey>` at `vecOff` inside `dPtr`.
+    Returns packed `UInt64`: `(foundBit << 63) | (idx << 32) | vecLen`. -/
 @[noinline] def findKeyInVec
-    (dPtr vecOff keyPtr : Ptr) : SolanaM (Bool × UInt32 × UInt32) := do
+    (dPtr vecOff keyPtr : Ptr) : SolanaM UInt64 := do
   let count ← rawLoadU32 (dPtr + vecOff)
   let base := dPtr + vecOff + 4
   findKeyInVecLoop base keyPtr 0 count count 32
+
+@[inline] def vecFound (packed : UInt64) : Bool := (packed >>> 63) != 0
+@[inline] def vecIdx   (packed : UInt64) : UInt32 := ((packed >>> 32) &&& 0x7FFFFFFF).toUInt32
+@[inline] def vecLen   (packed : UInt64) : UInt32 := (packed &&& 0xFFFFFFFF).toUInt32
 
 end ProposalAcc
 

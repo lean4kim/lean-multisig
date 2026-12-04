@@ -126,8 +126,9 @@ decreasing_by
   let multisig := a0
   let txAcc ← AccountView.nextCursor multisig
   let creator ← AccountView.nextCursor txAcc
-  let rentPayer ← AccountView.nextCursor creator
-  let sysProg ← AccountView.nextCursor rentPayer
+  let rentPayerRaw ← AccountView.nextCursor creator
+  let sysProg ← AccountView.nextCursor rentPayerRaw
+  let rentPayer ← AccountView.resolveDup rentPayerRaw 2 creator
   AccountView.requireNonDup multisig
   AccountView.requireWritable multisig
   AccountView.requireNonDup txAcc
@@ -271,6 +272,64 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
+private def matchAnyRemAcc (outPtr remAccsPtr : Ptr) (i numRem : UInt64) : SolanaM Bool := do
+  if h : i < numRem then
+    let acc ← rawLoadU64 (remAccsPtr + i * 8)
+    let eq ← pubkeyEq outPtr (AccountView.keyPtr acc)
+    if eq then return true
+    matchAnyRemAcc outPtr remAccsPtr (i + 1) numRem
+  else
+    return false
+termination_by numRem.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < numRem.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : numRem.toNat < UInt64.size := numRem.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+private def findVaultBumpInRemLoop
+    (remAccsPtr numRem : UInt64) (buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
+  rawStoreU8 (buf + 14) b
+  let outPtr := buf + 40
+  let slices := buf + 72
+  let rc ← sha256 slices 7 outPtr
+  if rc == 0 then
+    let matched ← matchAnyRemAcc outPtr remAccsPtr 0 numRem
+    if matched then return b
+  if h : b == 0 then SolanaM.fail Err.invalidSeeds
+  else findVaultBumpInRemLoop remAccsPtr numRem buf (b - 1)
+termination_by b.toNat
+decreasing_by
+  have hne : b ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt8).toNat = 1 := rfl
+  have hpos : 0 < b.toNat := by
+    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (b - 1).toNat < b.toNat
+  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+@[noinline] private def findVaultBumpForRem
+    (multisigKeyPtr progIdPtr remAccsPtr : Ptr) (numRem : UInt64) (vaultIndex startBump : UInt8) : SolanaM UInt8 := do
+  let vbuf ← stackAlloc 184
+  rawStoreU64 vbuf Seeds.tagMultisig
+  rawStoreU32 (vbuf + 8) Seeds.tagVault0
+  rawStoreU8  (vbuf + 12) Seeds.tagVault1
+  rawStoreU8  (vbuf + 13) vaultIndex
+  Seeds.writePdaMarker (vbuf + 15)
+  let vslices := vbuf + 72
+  Seeds.writeShaSlice vslices 0 vbuf 8
+  Seeds.writeShaSlice vslices 1 multisigKeyPtr 32
+  Seeds.writeShaSlice vslices 2 (vbuf + 8) 5
+  Seeds.writeShaSlice vslices 3 (vbuf + 13) 1
+  Seeds.writeShaSlice vslices 4 (vbuf + 14) 1
+  Seeds.writeShaSlice vslices 5 progIdPtr 32
+  Seeds.writeShaSlice vslices 6 (vbuf + 15) 21
+  findVaultBumpInRemLoop remAccsPtr numRem vbuf startBump
+
 /-- `vault_transaction_execute`
     Accounts:
       0. `multisig`
@@ -350,7 +409,8 @@ decreasing_by
 
   -- Build Vault PDA signer seeds: `["multisig", multisig_key, "vault", vault_index, vault_bump]`
   let vaultIndex ← rawLoadU8 (txPtr + VaultTxAcc.offVaultIndex)
-  let vaultBump ← rawLoadU8 (txPtr + VaultTxAcc.offVaultBump)
+  let storedVaultBump ← rawLoadU8 (txPtr + VaultTxAcc.offVaultBump)
+  let vaultBump ← findVaultBumpForRem (AccountView.keyPtr multisig) progId remAccsPtr numRem vaultIndex storedVaultBump
   rawStoreU64 tagBuf Seeds.tagMultisig
   rawStoreU32 (tagBuf + 8) Seeds.tagVault0
   rawStoreU8  (tagBuf + 12) Seeds.tagVault1
