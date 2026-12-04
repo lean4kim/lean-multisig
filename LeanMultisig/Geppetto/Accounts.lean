@@ -74,6 +74,9 @@ abbrev memberSize          : UInt64 := 33
       SolanaM.require (tag == 1 && dlen ≥ 132) Err.invalidAccountData
       pure 127
   let dPtr := AccountView.dataPtr acc
+  let memCount ← rawLoadU32 (dPtr + bumpOff + 1)
+  let memOff := bumpOff + 5
+  SolanaM.require (memCount.toUInt64 ≤ (dlen - memOff) / memberSize) Err.invalidAccountData
   let bump ← rawLoadU8 (dPtr + bumpOff)
   Seeds.verifyMultisigPda (AccountView.keyPtr acc) (dPtr + offCreateKey) progId bump
   return bumpOff
@@ -187,7 +190,20 @@ abbrev statusCancelled : UInt8 := 6
   let msEq ← pubkeyEq (dPtr + offMultisig) multisigKeyPtr
   SolanaM.require msEq Errors.proposalForAnotherMultisig
   let st ← rawLoadU8 (dPtr + offStatus)
+  SolanaM.require (st ≤ statusCancelled) Err.invalidAccountData
   let bumpOff : UInt64 := if st == statusExecuting then 49 else 57
+  let appOff := bumpOff + 1
+  SolanaM.require (appOff + 4 ≤ dlen) Err.invalidAccountData
+  let lenA ← rawLoadU32 (dPtr + appOff)
+  SolanaM.require (lenA.toUInt64 ≤ (dlen - (appOff + 4)) / 32) Err.invalidAccountData
+  let rejOff := appOff + 4 + lenA.toUInt64 * 32
+  SolanaM.require (rejOff + 4 ≤ dlen) Err.invalidAccountData
+  let lenR ← rawLoadU32 (dPtr + rejOff)
+  SolanaM.require (lenR.toUInt64 ≤ (dlen - (rejOff + 4)) / 32) Err.invalidAccountData
+  let canOff := rejOff + 4 + lenR.toUInt64 * 32
+  SolanaM.require (canOff + 4 ≤ dlen) Err.invalidAccountData
+  let lenC ← rawLoadU32 (dPtr + canOff)
+  SolanaM.require (lenC.toUInt64 ≤ (dlen - (canOff + 4)) / 32) Err.invalidAccountData
   let bump ← rawLoadU8 (dPtr + bumpOff)
   let txIdx ← rawLoadU64 (dPtr + offTxIndex)
   Seeds.verifyProposalPda (AccountView.keyPtr acc) multisigKeyPtr progId txIdx bump

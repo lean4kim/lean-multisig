@@ -281,6 +281,24 @@ open LeanMultisig.Geppetto.Helpers
     rawStoreU8  (pPtr + ProposalAcc.offStatus) ProposalAcc.statusRejected
     rawStoreU64 (pPtr + ProposalAcc.offTs) now
 
+/-- Count distinct keys in `[vecBase .. vecBase + count * 32)` that are current `Vote` members. -/
+private def countCurrentVoteMembers
+    (multisig : AccountView) (msBumpOff : UInt64) (vecBase : Ptr) (i count acc : UInt32) : SolanaM UInt32 := do
+  if h : i < count then
+    let (isMem, _, mask) ← MultisigAcc.findMember multisig msBumpOff (vecBase + i.toUInt64 * 32)
+    let acc' := if isMem && ((mask &&& 2) != 0) then acc + 1 else acc
+    countCurrentVoteMembers multisig msBumpOff vecBase (i + 1) count acc'
+  else
+    return acc
+termination_by count.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < count.toNat := UInt32.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt32).toNat = 1 := rfl
+  have hsz : count.toNat < UInt32.size := count.toBitVec.isLt
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt32.toNat_add, h1, Nat.mod_eq_of_lt (by change i.toNat + 1 < UInt32.size; omega)]
+  omega
+
 /-- `proposal_cancel` / `proposal_cancel_v2`
     Accounts: 0. `multisig`, 1. `member` (signer), 2. `proposal` (writable)
 -/
@@ -320,8 +338,9 @@ open LeanMultisig.Geppetto.Helpers
   let totalEnd := canOff + 4 + lenC.toUInt64 * 32
   insertKeyAt pPtr canOff totalEnd insIdxC lenC (AccountView.keyPtr member) pLen
   let newLenC := lenC + 1
+  let effectiveCancels ← countCurrentVoteMembers multisig msBumpOff (pPtr + canOff + 4) 0 newLenC 0
   let threshold ← rawLoadU16 (msPtr + MultisigAcc.offThreshold)
-  if newLenC ≥ threshold.toUInt32 then
+  if effectiveCancels ≥ threshold.toUInt32 then
     let now ← getClockTimestamp
     rawStoreU8  (pPtr + ProposalAcc.offStatus) ProposalAcc.statusCancelled
     rawStoreU64 (pPtr + ProposalAcc.offTs) now

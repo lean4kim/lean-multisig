@@ -26,7 +26,7 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Proofs.stale_blocks_approve
 #print axioms LeanMultisig.Model.Proofs.stale_blocks_reject
 #print axioms LeanMultisig.Model.Proofs.stale_blocks_config_execute
-#print axioms LeanMultisig.Model.Proofs.stale_blocks_vault_execute
+#print axioms LeanMultisig.Model.Proofs.approved_vault_execute_allows_stale
 #print axioms LeanMultisig.Model.Proofs.terminal_blocks_activate
 #print axioms LeanMultisig.Model.Proofs.terminal_blocks_approve
 #print axioms LeanMultisig.Model.Proofs.terminal_blocks_reject

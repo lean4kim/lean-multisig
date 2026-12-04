@@ -57,6 +57,7 @@ private def measureIxsLoop (msgPtr msgLen srcOff rem accSize : UInt64) : SolanaM
   else
     let (_, o1) ← Borsh.readU8 msgPtr msgLen srcOff -- program_id_index
     let (nAccs, o2) ← Borsh.readU8 msgPtr msgLen o1
+    SolanaM.require (nAccs ≤ 32) Errors.invalidTransactionMessage
     let o3 := o2 + nAccs.toUInt64
     SolanaM.require (o3 ≤ msgLen) Errors.invalidTransactionMessage
     let (dLen, o4) ← Borsh.readU16 msgPtr msgLen o3
@@ -75,8 +76,49 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-private def measureLookupsLoop (msgPtr msgLen srcOff rem accSize : UInt64) : SolanaM (UInt64 × UInt64) := do
+private def validateIxAccIdxsLoop (msgPtr o2 i nAccs totalMsgAccs : UInt64) : SolanaM Unit := do
+  if h : i < nAccs then
+    let idx ← rawLoadU8 (msgPtr + o2 + i)
+    SolanaM.require (idx.toUInt64 < totalMsgAccs) Errors.invalidTransactionMessage
+    validateIxAccIdxsLoop msgPtr o2 (i + 1) nAccs totalMsgAccs
+  else
+    return ()
+termination_by nAccs.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < nAccs.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : nAccs.toNat < UInt64.size := nAccs.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+private def validateIxsLoop (msgPtr srcOff rem totalMsgAccs : UInt64) : SolanaM Unit := do
   if h : rem == 0 then
+    return ()
+  else
+    let progIdx ← rawLoadU8 (msgPtr + srcOff)
+    SolanaM.require (progIdx.toUInt64 < totalMsgAccs) Errors.invalidTransactionMessage
+    let nAccs ← rawLoadU8 (msgPtr + srcOff + 1)
+    let o2 := srcOff + 2
+    validateIxAccIdxsLoop msgPtr o2 0 nAccs.toUInt64 totalMsgAccs
+    let o3 := o2 + nAccs.toUInt64
+    let dLen ← rawLoadU16 (msgPtr + o3)
+    validateIxsLoop msgPtr (o3 + 2 + dLen.toUInt64) (rem - 1) totalMsgAccs
+termination_by rem.toNat
+decreasing_by
+  have hne : rem ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hpos : 0 < rem.toNat := by
+    have hnz : rem.toNat ≠ 0 := fun hz => hne (UInt64.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (rem - 1).toNat < rem.toNat
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+private def measureLookupsLoop (msgPtr msgLen srcOff rem accSize accLookupAccs outLookupPtr : UInt64) : SolanaM (UInt64 × UInt64) := do
+  if h : rem == 0 then
+    rawStoreU64 outLookupPtr accLookupAccs
     return (srcOff, accSize)
   else
     SolanaM.require (srcOff + 32 ≤ msgLen) Errors.invalidTransactionMessage
@@ -87,7 +129,7 @@ private def measureLookupsLoop (msgPtr msgLen srcOff rem accSize : UInt64) : Sol
     let o4 := o3 + nR.toUInt64
     SolanaM.require (o4 ≤ msgLen) Errors.invalidTransactionMessage
     let lkSize : UInt64 := 32 + 4 + nW.toUInt64 + 4 + nR.toUInt64
-    measureLookupsLoop msgPtr msgLen o4 (rem - 1) (accSize + lkSize)
+    measureLookupsLoop msgPtr msgLen o4 (rem - 1) (accSize + lkSize) (accLookupAccs + nW.toUInt64 + nR.toUInt64) outLookupPtr
 termination_by rem.toNat
 decreasing_by
   have hne : rem ≠ 0 := by intro h0; simp [h0] at h
@@ -101,14 +143,25 @@ decreasing_by
 
 @[noinline] def measureVaultTxMsg (msgPtr msgLen : UInt64) : SolanaM UInt64 := do
   SolanaM.require (3 ≤ msgLen) Errors.invalidTransactionMessage
+  let numSigners ← rawLoadU8 msgPtr
+  let numWritableSigned ← rawLoadU8 (msgPtr + 1)
+  let numWritableUnsigned ← rawLoadU8 (msgPtr + 2)
   let (nKeys, o1) ← Borsh.readU8 msgPtr msgLen 3
+  SolanaM.require (numSigners ≤ nKeys) Errors.invalidTransactionMessage
+  SolanaM.require (numWritableSigned ≤ numSigners) Errors.invalidTransactionMessage
+  SolanaM.require (numWritableUnsigned ≤ nKeys - numSigners) Errors.invalidTransactionMessage
   let o2 := o1 + nKeys.toUInt64 * 32
   SolanaM.require (o2 ≤ msgLen) Errors.invalidTransactionMessage
   let (nIxs, o3) ← Borsh.readU8 msgPtr msgLen o2
   let (o4, ixsSize) ← measureIxsLoop msgPtr msgLen o3 nIxs.toUInt64 0
   let (nLookups, o5) ← Borsh.readU8 msgPtr msgLen o4
-  let (o6, lookupsSize) ← measureLookupsLoop msgPtr msgLen o5 nLookups.toUInt64 0
+  let outLookupPtr ← stackAlloc 8
+  let (o6, lookupsSize) ← measureLookupsLoop msgPtr msgLen o5 nLookups.toUInt64 0 0 outLookupPtr
+  let totalLookupAccs ← rawLoadU64 outLookupPtr
   SolanaM.require (o6 == msgLen) Errors.invalidTransactionMessage
+  let totalMsgAccs := nKeys.toUInt64 + totalLookupAccs
+  SolanaM.require (nLookups.toUInt64 + totalMsgAccs ≤ 32) Errors.invalidTransactionMessage
+  validateIxsLoop msgPtr o3 nIxs.toUInt64 totalMsgAccs
   return 3 + 4 + nKeys.toUInt64 * 32 + 4 + ixsSize + 4 + lookupsSize
 
 private def writeIxsLoop (dstPtr : Ptr) (dstOff : UInt64) (msgPtr : Ptr) (srcOff rem : UInt64) : SolanaM (UInt64 × UInt64) := do
@@ -745,7 +798,7 @@ decreasing_by
   let approvedTs ← rawLoadU64 (propPtr + ProposalAcc.offTs)
   let timeLock ← rawLoadU32 (msPtr + MultisigAcc.offTimeLock)
   let now ← getClockTimestamp
-  SolanaM.require (now ≥ approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
+  SolanaM.require (i64Ge now approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
 
   -- Parse `VaultTransactionMessage` starting after `ephemeral_signer_bumps`
   let ephemLen ← rawLoadU32 (txPtr + VaultTxAcc.offEphemLen)

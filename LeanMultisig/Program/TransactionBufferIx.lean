@@ -94,6 +94,13 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   SolanaM.require eqMs Errors.invalidAccount
   let eqCr ← pubkeyEq (bPtr + TxBufAcc.offCreator) creatorKeyPtr
   SolanaM.require eqCr Errors.unauthorized
+  let finalSizeU16 ← rawLoadU16 (bPtr + TxBufAcc.offFinalSize)
+  let bufLenU32 ← rawLoadU32 (bPtr + TxBufAcc.offBufLen)
+  let finalSize := finalSizeU16.toUInt64
+  let bufLen := bufLenU32.toUInt64
+  SolanaM.require (finalSize ≤ MAX_BUFFER_SIZE) Errors.finalBufferSizeExceeded
+  SolanaM.require (bufLen ≤ finalSize) Errors.finalBufferSizeExceeded
+  SolanaM.require (TxBufAcc.offBufData + finalSize ≤ dlen) Err.invalidAccountData
   let bufIdx ← rawLoadU8 (bPtr + TxBufAcc.offBufIdx)
   let _ ← findTxBufBump (AccountView.keyPtr bufAcc) multisigKeyPtr creatorKeyPtr bufIdx progId
 
@@ -134,10 +141,10 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   let bump ← findTxBufBump (AccountView.keyPtr bufAcc) (AccountView.keyPtr multisig) (AccountView.keyPtr creator) bufIdx progId
   let space := TxBufAcc.offBufData + finalSize
   let curLen ← AccountView.dataLen bufAcc
-  if curLen == 0 then
-    initTxBufPda sysProg rentPayer bufAcc multisig creator bufIdx progId space bump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr bufAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initTxBufPda sysProg rentPayer bufAcc multisig creator bufIdx progId space bump
 
   let bPtr := AccountView.dataPtr bufAcc
   rawStoreU64 (bPtr + TxBufAcc.offDisc) Discriminators.accTransactionBuffer
@@ -247,9 +254,14 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   SolanaM.require (ephemSigners ≤ 4) Errors.invalidInstructionArgs
   let (argMsgLen, off3) ← Borsh.readU32 ixPtr ixLen off2
   SolanaM.require (argMsgLen == 6 && off3 + 6 ≤ ixLen) Errors.invalidInstructionArgs
+  let ph0 ← rawLoadU32 (ixPtr + off3)
+  let ph1 ← rawLoadU16 (ixPtr + off3 + 4)
+  SolanaM.require (ph0 == 0 && ph1 == 0) Errors.invalidInstructionArgs
 
   requireValidTxBuf bufAcc (AccountView.keyPtr multisig) (AccountView.keyPtr creator) progId
   let bPtr := AccountView.dataPtr bufAcc
+  let storedVaultIdx ← rawLoadU8 (bPtr + TxBufAcc.offVaultIdx)
+  SolanaM.require (vaultIndex == storedVaultIdx) Errors.invalidInstructionArgs
   let finalSizeU16 ← rawLoadU16 (bPtr + TxBufAcc.offFinalSize)
   let bufLenU32 ← rawLoadU32 (bPtr + TxBufAcc.offBufLen)
   SolanaM.require (bufLenU32.toUInt64 == finalSizeU16.toUInt64) Errors.finalBufferSizeMismatch

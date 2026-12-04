@@ -144,8 +144,9 @@ def proposalCancel
           .error .alreadyCancelled
         else
           let cancelled' := insertKeySorted member p.cancelled
+          let effectiveCancels := (cancelled'.filter (fun k => m.memberHasPermission k .vote)).length
           let status' :=
-            if cancelled'.length ≥ m.threshold then
+            if effectiveCancels ≥ m.threshold then
               ProposalStatus.cancelled now
             else
               p.status
@@ -231,9 +232,8 @@ def vaultTransactionExecute
     | .approved approvedTs =>
         if now - approvedTs < Int.ofNat m.timeLock then
           .error .timeLockNotReleased
-        else if p.transactionIndex ≤ m.staleTransactionIndex then
-          .error .staleProposal
         else
+          -- Squads v4 intentionally allows already-Approved vault transactions to execute even when stale.
           .ok { p with status := .executed now }
     | _ => .error .invalidProposalStatus
 

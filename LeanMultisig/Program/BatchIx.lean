@@ -290,7 +290,7 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   let approvedTs ← rawLoadU64 (propPtr + ProposalAcc.offTs)
   let timeLock ← rawLoadU32 (msPtr + MultisigAcc.offTimeLock)
   let now ← getClockTimestamp
-  SolanaM.require (now ≥ approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
+  SolanaM.require (i64Ge now approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
 
   let batchSize ← rawLoadU32 (bPtr + BatchAcc.offSize)
   let execIdx ← rawLoadU32 (bPtr + BatchAcc.offExecIdx)

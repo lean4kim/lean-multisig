@@ -516,6 +516,21 @@ decreasing_by
   copyFwd (slPtr + destLenOff + 4) (txPtr + off3) destBytes 0
   return off3 + destBytes
 
+/-- Grow `multisig` account data length to `neededLen` if needed, funded by `rentPayer` via `sysProg`. -/
+@[noinline] private def ensureMultisigCapacity
+    (multisig rentPayer sysProg : AccountView) (neededLen : UInt64) : SolanaM Unit := do
+  let curLen ← AccountView.dataLen multisig
+  if neededLen > curLen then
+    SolanaM.require (neededLen - curLen ≤ 10240) Err.accountDataTooSmall
+    AccountView.requireSigner rentPayer
+    AccountView.requireWritable rentPayer
+    requireSystemProgram sysProg
+    let curLamports ← AccountView.lamports multisig
+    let minRent := rentExemptMinimum neededLen
+    if curLamports < minRent then
+      LeanSVM.CPI.systemTransfer sysProg rentPayer multisig (minRent - curLamports)
+    rawStoreU64 (multisig + ABI.accDataLenOffset) neededLen
+
 @[noinline] private def applyActionsLoop
     (multisig : AccountView) (txPtr txLen off : Ptr) (rem : UInt32) (tmp : Ptr)
     (totalAccs : UInt64) (allAccsPtr : Ptr) (progId : Ptr) (now : UInt64) : SolanaM Unit := do
@@ -531,7 +546,12 @@ decreasing_by
       let membersBase := msPtr + MultisigAcc.membersDataOff msBumpOff
       let newSlot := membersBase + memCount.toUInt64 * 33
       let msDataLen ← AccountView.dataLen multisig
-      SolanaM.require (MultisigAcc.membersDataOff msBumpOff + (memCount.toUInt64 + 1) * 33 ≤ msDataLen) Err.accountDataTooSmall
+      let neededLen := MultisigAcc.membersDataOff msBumpOff + (memCount.toUInt64 + 1) * 33
+      if neededLen > msDataLen then
+        SolanaM.require (totalAccs ≥ 6) Errors.missingAccount
+        let rentPayer ← rawLoadU64 (allAccsPtr + 32)
+        let sysProg ← rawLoadU64 (allAccsPtr + 40)
+        ensureMultisigCapacity multisig rentPayer sysProg neededLen
       pubkeyCopy newSlot (txPtr + off1)
       let newMask ← rawLoadU8 (txPtr + off1 + 32)
       rawStoreU8 (newSlot + 32) newMask
@@ -653,7 +673,7 @@ decreasing_by
   let approvedTs ← rawLoadU64 (propPtr + ProposalAcc.offTs)
   let timeLock ← rawLoadU32 (msPtr + MultisigAcc.offTimeLock)
   let now ← getClockTimestamp
-  SolanaM.require (now ≥ approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
+  SolanaM.require (i64Ge now approvedTs && now - approvedTs ≥ timeLock.toUInt64) Errors.timeLockNotReleased
 
   -- Stale config transactions CANNOT be executed
   let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
@@ -753,7 +773,7 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
   SolanaM.require authEq Errors.unauthorized
   return (multisig, msBumpOff)
 
-@[noinline] def multisigAddMember (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
+@[noinline] def multisigAddMember (input a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let tmp ← stackAlloc 33
   let (multisig, msBumpOff) ← validateControlledAuth a0 progId
   SolanaM.require (8 + 33 ≤ ixLen) Err.borshIoError
@@ -762,7 +782,14 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
   let membersBase := msPtr + MultisigAcc.membersDataOff msBumpOff
   let newSlot := membersBase + memCount.toUInt64 * 33
   let msDataLen ← AccountView.dataLen multisig
-  SolanaM.require (MultisigAcc.membersDataOff msBumpOff + (memCount.toUInt64 + 1) * 33 ≤ msDataLen) Err.accountDataTooSmall
+  let neededLen := MultisigAcc.membersDataOff msBumpOff + (memCount.toUInt64 + 1) * 33
+  if neededLen > msDataLen then
+    let totalAccs ← Input.numAccounts input
+    SolanaM.require (totalAccs ≥ 4) Errors.missingAccount
+    let configAuth ← AccountView.nextCursor multisig
+    let rentPayer ← AccountView.nextCursor configAuth
+    let sysProg ← AccountView.nextCursor rentPayer
+    ensureMultisigCapacity multisig rentPayer sysProg neededLen
   pubkeyCopy newSlot (ixPtr + 8)
   let newMask ← rawLoadU8 (ixPtr + 8 + 32)
   rawStoreU8 (newSlot + 32) newMask
@@ -819,6 +846,8 @@ private def validateControlledAuth (a0 : AccountView) (progId : Ptr) : SolanaM (
   SolanaM.require (8 + 32 ≤ ixLen) Err.borshIoError
   let msPtr := AccountView.dataPtr multisig
   pubkeyCopy (msPtr + MultisigAcc.offConfigAuthority) (ixPtr + 8)
+  let curIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
+  rawStoreU64 (msPtr + MultisigAcc.offStaleTxIndex) curIdx
 
 @[noinline] def multisigSetRentCollector (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let (multisig, _) ← validateControlledAuth a0 progId

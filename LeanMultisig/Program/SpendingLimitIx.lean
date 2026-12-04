@@ -383,7 +383,7 @@ decreasing_by
     else 0
   if periodSec > 0 then
     let lastReset ← rawLoadU64 (slPtr + SpendingAcc.offLastReset)
-    if now > lastReset then
+    if i64Gt now lastReset then
       let passed := now - lastReset
       if passed > periodSec then
         let fullAmt ← rawLoadU64 (slPtr + SpendingAcc.offAmount)

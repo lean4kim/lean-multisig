@@ -58,7 +58,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     VaultIx.vaultTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixMultisigAddMember then
     Geppetto.require (numAccs ≥ 2) ProgramError.notEnoughAccountKeys
-    ConfigIx.multisigAddMember a0 progId ixPtr ixLen
+    ConfigIx.multisigAddMember input a0 progId ixPtr ixLen
   else if disc == Discriminators.ixMultisigRemoveMember then
     Geppetto.require (numAccs ≥ 2) ProgramError.notEnoughAccountKeys
     ConfigIx.multisigRemoveMember a0 progId ixPtr ixLen

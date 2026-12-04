@@ -58,7 +58,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     VaultIx.vaultTransactionAccountsClose a0 progId
   else if disc == Discriminators.ixMultisigAddMember then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
-    ConfigIx.multisigAddMember a0 progId ix.ptr ix.len
+    ConfigIx.multisigAddMember input a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixMultisigRemoveMember then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
     ConfigIx.multisigRemoveMember a0 progId ix.ptr ix.len

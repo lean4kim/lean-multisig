@@ -350,8 +350,7 @@ theorem vaultTransactionExecute_requires_approved_and_timelock
     (m : Multisig) (p p' : Proposal) (member : Pubkey) (now : Int)
     (h : vaultTransactionExecute m p member now = .ok p') :
     ∃ ts, p.status = .approved ts ∧
-          now - ts ≥ Int.ofNat m.timeLock ∧
-          p.transactionIndex > m.staleTransactionIndex := by
+          now - ts ≥ Int.ofNat m.timeLock := by
   unfold vaultTransactionExecute at h
   split at h; · cases h
   split at h; · cases h
@@ -360,9 +359,8 @@ theorem vaultTransactionExecute_requires_approved_and_timelock
       rw [hst] at h
       dsimp only at h
       split at h; · cases h
-      split at h; · cases h
-      rename_i _ _ htl hstale
-      exact ⟨ts, rfl, by omega, by omega⟩
+      rename_i _ _ htl
+      exact ⟨ts, rfl, by omega⟩
   | _ => rw [hst] at h; cases h
 
 theorem stale_blocks_approve
@@ -403,12 +401,15 @@ theorem stale_blocks_config_execute
   obtain ⟨_, _, _, hgt⟩ := configTransactionExecute_requires_approved_and_timelock m m' p p' member actions now h
   omega
 
-theorem stale_blocks_vault_execute
-    (m : Multisig) (p : Proposal) (member : Pubkey) (now : Int)
-    (hstale : p.transactionIndex ≤ m.staleTransactionIndex) :
-    ∀ p', vaultTransactionExecute m p member now ≠ .ok p' := by
-  intro p' h
-  obtain ⟨_, _, _, hgt⟩ := vaultTransactionExecute_requires_approved_and_timelock m p p' member now h
+theorem approved_vault_execute_allows_stale
+    (m : Multisig) (p : Proposal) (member : Pubkey) (now ts : Int)
+    (hmem : m.isMember member = true)
+    (hperm : m.memberHasPermission member .execute = true)
+    (hst : p.status = .approved ts)
+    (htl : now - ts ≥ Int.ofNat m.timeLock) :
+    vaultTransactionExecute m p member now = .ok { p with status := .executed now } := by
+  unfold vaultTransactionExecute
+  simp [hmem, hperm, hst]
   omega
 
 /-! ### 7. No Replay / Terminal State Absorption -/
@@ -476,7 +477,7 @@ theorem terminal_blocks_vault_execute
     (hterm : p.status.isTerminal = true) :
     ∀ p', vaultTransactionExecute m p member now ≠ .ok p' := by
   intro p' h
-  obtain ⟨ts, hst, _, _⟩ := vaultTransactionExecute_requires_approved_and_timelock m p p' member now h
+  obtain ⟨ts, hst, _⟩ := vaultTransactionExecute_requires_approved_and_timelock m p p' member now h
   rw [hst] at hterm
   cases hterm
 

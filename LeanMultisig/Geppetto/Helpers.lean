@@ -240,15 +240,30 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-/-- Close a program-owned account: transfer all lamports to `dest` and zero its 8-byte discriminator. -/
+/-- Signed 64-bit `a ≥ b` via sign-bit flip (two's-complement monotonic order). -/
+@[inline] def i64Ge (a b : UInt64) : Bool :=
+  (a ^^^ 0x8000000000000000) ≥ (b ^^^ 0x8000000000000000)
+
+/-- Signed 64-bit `a > b` via sign-bit flip (two's-complement monotonic order). -/
+@[inline] def i64Gt (a b : UInt64) : Bool :=
+  (a ^^^ 0x8000000000000000) > (b ^^^ 0x8000000000000000)
+
+/-- Close a program-owned account: require distinct writable accounts, transfer all lamports
+    to `dest`, zero all data bytes, reset data length to 0, and reassign owner to System Program. -/
 @[noinline] def closeAccount (acc dest : AccountView) : SolanaM Unit := do
+  AccountView.requireWritable acc
+  AccountView.requireWritable dest
+  let aliased ← pubkeyEq (AccountView.keyPtr acc) (AccountView.keyPtr dest)
+  SolanaM.require (!aliased) Errors.invalidAccount
   let accLamports ← AccountView.lamports acc
   let destLamports ← AccountView.lamports dest
   let newDest ← checkedAdd64 destLamports accLamports
   AccountView.setLamports dest newDest
   AccountView.setLamports acc 0
   let dlen ← AccountView.dataLen acc
-  if dlen ≥ 8 then
-    rawStoreU64 (AccountView.dataPtr acc) 0
+  if dlen > 0 then
+    zeroBytes (AccountView.dataPtr acc) dlen 0
+    rawStoreU64 (acc + ABI.accDataLenOffset) 0
+  zeroBytes (AccountView.ownerPtr acc) 32 0
 
 end LeanMultisig.Geppetto.Helpers
