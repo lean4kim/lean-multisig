@@ -187,7 +187,38 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-/-- Derive canonical Multisig PDA `["multisig", create_key, bump]` and require `expectedKeyPtr` matches. -/
+/-- Canonical PDA bump search for PDA creations that immediately verify `b` is off-curve via
+    `sysInvokeSignedC` (`allocateAndAssignPda`). Checks `sha256 == expectedKeyPtr` first so the
+    matching bump skips sBPF Curve25519 (~135k CUs saved per creation; 0 curve checks at `b = 255`),
+    while proving every `b' > b` is on-curve.
+    Note: once `lean-svm` exposes `sol_try_find_program_address`, both this loop and
+    `findCanonicalBumpLoop` can be replaced by the native syscall. -/
+@[noinline] def findCanonicalBumpForSignedCreateLoop
+    (slices : Ptr) (numSlices : UInt64) (bumpPtr outPtr expectedKeyPtr : Ptr) (b : UInt8) : SolanaM UInt8 := do
+  rawStoreU8 bumpPtr b
+  let rc ← sha256 slices numSlices outPtr
+  SolanaM.require (rc == 0) Errors.invalidAccount
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  if eq then
+    return b
+  let onCurve ← Curve25519.ed25519IsOnCurvePtr outPtr
+  SolanaM.require onCurve Err.invalidSeeds
+  if h : b == 0 then
+    SolanaM.fail Err.invalidSeeds
+  else
+    findCanonicalBumpForSignedCreateLoop slices numSlices bumpPtr outPtr expectedKeyPtr (b - 1)
+termination_by b.toNat
+decreasing_by
+  have hne : b ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt8).toNat = 1 := rfl
+  have hpos : 0 < b.toNat := by
+    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (b - 1).toNat < b.toNat
+  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+/-- Derive canonical Multisig PDA `["multisig", create_key, bump]` for signed PDA creation. -/
 @[noinline] def findCanonicalMultisigBump
     (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← rawStackAlloc 160
@@ -201,10 +232,7 @@ decreasing_by
   writeShaSlice slices 3 (buf + 8) 1
   writeShaSlice slices 4 progIdPtr 32
   writeShaSlice slices 5 (buf + 9) 21
-  let b ← findCanonicalBumpLoop slices 6 (buf + 8) outPtr 255
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  findCanonicalBumpForSignedCreateLoop slices 6 (buf + 8) outPtr expectedKeyPtr 255
 
 /-- Derive canonical Proposal PDA `["multisig", multisig_key, "transaction", tx_index_le, "proposal", bump]`
     and require `expectedKeyPtr` matches. -/
@@ -233,6 +261,29 @@ decreasing_by
   SolanaM.require eq Err.invalidSeeds
   return b
 
+/-- Derive canonical Proposal PDA for signed PDA creation (`proposal_create`). -/
+@[noinline] def findCanonicalProposalBumpForCreate
+    (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (txIndex : UInt64) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 224
+  rawStoreU64 buf tagMultisig
+  rawStoreU64 (buf + 8)  tagTx0
+  rawStoreU16 (buf + 16) tagTx1
+  rawStoreU8  (buf + 18) tagTx2
+  rawStoreU64 (buf + 19) tagProposal
+  rawStoreU64 (buf + 27) txIndex
+  writePdaMarker (buf + 36)
+  let outPtr := buf + 64
+  let slices := buf + 96
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 11
+  writeShaSlice slices 3 (buf + 27) 8
+  writeShaSlice slices 4 (buf + 19) 8
+  writeShaSlice slices 5 (buf + 35) 1
+  writeShaSlice slices 6 progIdPtr 32
+  writeShaSlice slices 7 (buf + 36) 21
+  findCanonicalBumpForSignedCreateLoop slices 8 (buf + 35) outPtr expectedKeyPtr 255
+
 /-- Derive canonical Transaction PDA `["multisig", multisig_key, "transaction", tx_index_le, bump]`
     and require `expectedKeyPtr` matches. -/
 @[noinline] def findCanonicalTransactionBump
@@ -253,10 +304,7 @@ decreasing_by
   writeShaSlice slices 4 (buf + 27) 1
   writeShaSlice slices 5 progIdPtr 32
   writeShaSlice slices 6 (buf + 28) 21
-  let b ← findCanonicalBumpLoop slices 7 (buf + 27) outPtr 255
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  findCanonicalBumpForSignedCreateLoop slices 7 (buf + 27) outPtr expectedKeyPtr 255
 
 /-- Derive canonical Vault PDA `["multisig", multisig_key, "vault", vault_index_u8, bump]`
     and require `expectedKeyPtr` matches. -/

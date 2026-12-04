@@ -87,10 +87,7 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   Seeds.writeShaSlice slices 6 (buf + 48) 1
   Seeds.writeShaSlice slices 7 progIdPtr 32
   Seeds.writeShaSlice slices 8 (buf + 49) 21
-  let b ← Seeds.findCanonicalBumpLoop slices 9 (buf + 48) (buf + 72) 255
-  let eq ← pubkeyEq expectedKeyPtr (buf + 72)
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  Seeds.findCanonicalBumpForSignedCreateLoop slices 9 (buf + 48) (buf + 72) expectedKeyPtr 255
 
 @[noinline] private def initBatchTxPda
     (sysProg rentPayer batchTxAcc multisig : AccountView)

@@ -138,13 +138,17 @@ decreasing_by
   let offEnd ← Borsh.skipOptionString ixPtr ixLen (off7 + destBytes)
   SolanaM.require (offEnd == ixLen) Err.borshIoError
 
-  let slBump ← findSpendingLimitBump (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) createKeyPtr progId
   let space : UInt64 := SpendingAcc.offMembers + memBytes + 4 + destBytes
   let curLen ← AccountView.dataLen slAcc
-  if curLen == 0 then
-    initSpendingLimitPda sysProg rentPayer slAcc multisig createKeyPtr progId space slBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  let slBump ←
+    if curLen == 0 then
+      let b ← findSpendingLimitBumpForCreate (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) createKeyPtr progId
+      initSpendingLimitPda sysProg rentPayer slAcc multisig createKeyPtr progId space b
+      pure b
+    else
+      let b ← findSpendingLimitBump (AccountView.keyPtr slAcc) (AccountView.keyPtr multisig) createKeyPtr progId
+      SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+      pure b
 
   let now ← getClockTimestamp
   let slPtr := AccountView.dataPtr slAcc

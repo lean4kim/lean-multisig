@@ -66,10 +66,7 @@ abbrev tagTxBuf2 : UInt16 := 0x7265
   Seeds.writeShaSlice slices 5 (buf + 27) 1
   Seeds.writeShaSlice slices 6 progIdPtr 32
   Seeds.writeShaSlice slices 7 (buf + 28) 21
-  let b ← Seeds.findCanonicalBumpLoop slices 8 (buf + 27) outPtr 255
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  Seeds.findCanonicalBumpForSignedCreateLoop slices 8 (buf + 27) outPtr expectedKeyPtr 255
 
 @[noinline] private def verifyTxBufPda
     (expectedKeyPtr multisigKeyPtr creatorKeyPtr : Ptr) (bufIdx : UInt8) (progIdPtr : Ptr) : SolanaM UInt8 := do

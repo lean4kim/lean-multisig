@@ -26,7 +26,7 @@ open LeanMultisig.Effects.Init
 
 @[noinline] private def findProposalBump
     (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
-  Seeds.findCanonicalProposalBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
+  Seeds.findCanonicalProposalBumpForCreate expectedKeyPtr multisigKeyPtr progIdPtr txIdx
 
 @[noinline] private def initProposalPda
     (sysProg rentPayer proposal multisig : AccountView)

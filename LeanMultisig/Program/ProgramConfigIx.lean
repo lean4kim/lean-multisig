@@ -54,10 +54,7 @@ abbrev testInitKeyW3 : UInt64 := 0x2cd2461469ea1e42
   Seeds.writeShaSlice slices 2 (buf + 22) 1
   Seeds.writeShaSlice slices 3 progIdPtr 32
   Seeds.writeShaSlice slices 4 (buf + 23) 21
-  let b ← Seeds.findCanonicalBumpLoop slices 5 (buf + 22) outPtr 255
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  Seeds.findCanonicalBumpForSignedCreateLoop slices 5 (buf + 22) outPtr expectedKeyPtr 255
 
 @[noinline] def verifyProgramConfigPda (expectedKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 160

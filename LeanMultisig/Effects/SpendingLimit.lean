@@ -70,6 +70,25 @@ abbrev tagSpendingLimit2 : UInt16 := 0x7469
   SolanaM.require eq Err.invalidSeeds
   return b
 
+@[noinline] def findSpendingLimitBumpForCreate
+    (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
+  let buf ← stackAlloc 192
+  rawStoreU64 buf Seeds.tagMultisig
+  rawStoreU64 (buf + 8) tagSpendingLimit0
+  rawStoreU32 (buf + 16) tagSpendingLimit1
+  rawStoreU16 (buf + 20) tagSpendingLimit2
+  Seeds.writePdaMarker (buf + 23)
+  let outPtr := buf + 48
+  let slices := buf + 80
+  Seeds.writeShaSlice slices 0 buf 8
+  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
+  Seeds.writeShaSlice slices 2 (buf + 8) 14
+  Seeds.writeShaSlice slices 3 createKeyPtr 32
+  Seeds.writeShaSlice slices 4 (buf + 22) 1
+  Seeds.writeShaSlice slices 5 progIdPtr 32
+  Seeds.writeShaSlice slices 6 (buf + 23) 21
+  Seeds.findCanonicalBumpForSignedCreateLoop slices 7 (buf + 22) outPtr expectedKeyPtr 255
+
 /-- Derive canonical `SpendingLimit` PDA address into `outKeyPtr`, returning `bump`. -/
 @[noinline] def deriveCanonicalSpendingLimitAddress
     (multisigKeyPtr createKeyPtr progIdPtr outKeyPtr : Ptr) : SolanaM UInt8 := do
