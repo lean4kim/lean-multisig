@@ -4,6 +4,7 @@
 -/
 import LeanSVM
 import LeanMultisig.Wire.Errors
+import LeanMultisig.Wire.Curve25519
 
 namespace LeanMultisig.Wire.Seeds
 
@@ -61,7 +62,7 @@ abbrev tagVault1 : UInt8  := 0x74
 /-- Verify Proposal PDA: `["multisig", multisig_key, "transaction", tx_index_le, "proposal", bump]`. -/
 @[noinline] def verifyProposalPda
     (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (txIndex : UInt64) (bump : UInt8) : SolanaM Unit := do
-  let buf ← rawStackAlloc 208
+  let buf ← rawStackAlloc 224
   -- [0..8]: "multisig", [8..19]: "transaction", [19..27]: "proposal", [27..35]: txIndex, [35..36]: bump, [36..57]: marker
   rawStoreU64 buf tagMultisig
   rawStoreU64 (buf + 8)  tagTx0
@@ -89,7 +90,7 @@ abbrev tagVault1 : UInt8  := 0x74
 /-- Verify Config/Vault Transaction PDA: `["multisig", multisig_key, "transaction", tx_index_le, bump]`. -/
 @[noinline] def verifyTransactionPda
     (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (txIndex : UInt64) (bump : UInt8) : SolanaM Unit := do
-  let buf ← rawStackAlloc 192
+  let buf ← rawStackAlloc 208
   rawStoreU64 buf tagMultisig
   rawStoreU64 (buf + 8)  tagTx0
   rawStoreU16 (buf + 16) tagTx1
@@ -114,7 +115,7 @@ abbrev tagVault1 : UInt8  := 0x74
 /-- Verify Vault PDA: `["multisig", multisig_key, "vault", vault_index_u8, bump]`. -/
 @[noinline] def verifyVaultPda
     (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (vaultIndex bump : UInt8) : SolanaM Unit := do
-  let buf ← rawStackAlloc 176
+  let buf ← rawStackAlloc 184
   rawStoreU64 buf tagMultisig
   rawStoreU32 (buf + 8)  tagVault0
   rawStoreU8  (buf + 12) tagVault1
@@ -134,5 +135,165 @@ abbrev tagVault1 : UInt8  := 0x74
   SolanaM.require (rc == 0) Errors.invalidAccount
   let eq ← pubkeyEq expectedKeyPtr outPtr
   SolanaM.require eq Err.invalidSeeds
+
+/-- Shared canonical PDA bump search: loops `b = 255` down to `0`, computes `sha256`,
+    and returns the FIRST (largest) bump whose digest is off Curve25519.
+    Writes the resulting 32-byte PDA into `outPtr`. -/
+@[noinline] def findCanonicalBumpLoop
+    (slices : Ptr) (numSlices : UInt64) (bumpPtr outPtr : Ptr) (b : UInt8) : SolanaM UInt8 := do
+  rawStoreU8 bumpPtr b
+  let rc ← sha256 slices numSlices outPtr
+  SolanaM.require (rc == 0) Errors.invalidAccount
+  let onCurve ← Curve25519.ed25519IsOnCurvePtr outPtr
+  if !onCurve then
+    return b
+  if h : b == 0 then
+    SolanaM.fail Err.invalidSeeds
+  else
+    findCanonicalBumpLoop slices numSlices bumpPtr outPtr (b - 1)
+termination_by b.toNat
+decreasing_by
+  have hne : b ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt8).toNat = 1 := rfl
+  have hpos : 0 < b.toNat := by
+    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (b - 1).toNat < b.toNat
+  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+/-- Derive canonical Multisig PDA `["multisig", create_key, bump]` and require `expectedKeyPtr` matches. -/
+@[noinline] def findCanonicalMultisigBump
+    (expectedKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 160
+  rawStoreU64 buf tagMultisig
+  writePdaMarker (buf + 9)
+  let outPtr := buf + 32
+  let slices := buf + 64
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 buf 8
+  writeShaSlice slices 2 createKeyPtr 32
+  writeShaSlice slices 3 (buf + 8) 1
+  writeShaSlice slices 4 progIdPtr 32
+  writeShaSlice slices 5 (buf + 9) 21
+  let b ← findCanonicalBumpLoop slices 6 (buf + 8) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
+
+/-- Derive canonical Proposal PDA `["multisig", multisig_key, "transaction", tx_index_le, "proposal", bump]`
+    and require `expectedKeyPtr` matches. -/
+@[noinline] def findCanonicalProposalBump
+    (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (txIndex : UInt64) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 224
+  rawStoreU64 buf tagMultisig
+  rawStoreU64 (buf + 8)  tagTx0
+  rawStoreU16 (buf + 16) tagTx1
+  rawStoreU8  (buf + 18) tagTx2
+  rawStoreU64 (buf + 19) tagProposal
+  rawStoreU64 (buf + 27) txIndex
+  writePdaMarker (buf + 36)
+  let outPtr := buf + 64
+  let slices := buf + 96
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 11
+  writeShaSlice slices 3 (buf + 27) 8
+  writeShaSlice slices 4 (buf + 19) 8
+  writeShaSlice slices 5 (buf + 35) 1
+  writeShaSlice slices 6 progIdPtr 32
+  writeShaSlice slices 7 (buf + 36) 21
+  let b ← findCanonicalBumpLoop slices 8 (buf + 35) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
+
+/-- Derive canonical Transaction PDA `["multisig", multisig_key, "transaction", tx_index_le, bump]`
+    and require `expectedKeyPtr` matches. -/
+@[noinline] def findCanonicalTransactionBump
+    (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (txIndex : UInt64) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 224
+  rawStoreU64 buf tagMultisig
+  rawStoreU64 (buf + 8)  tagTx0
+  rawStoreU16 (buf + 16) tagTx1
+  rawStoreU8  (buf + 18) tagTx2
+  rawStoreU64 (buf + 19) txIndex
+  writePdaMarker (buf + 28)
+  let outPtr := buf + 56
+  let slices := buf + 88
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 11
+  writeShaSlice slices 3 (buf + 19) 8
+  writeShaSlice slices 4 (buf + 27) 1
+  writeShaSlice slices 5 progIdPtr 32
+  writeShaSlice slices 6 (buf + 28) 21
+  let b ← findCanonicalBumpLoop slices 7 (buf + 27) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
+
+/-- Derive canonical Vault PDA `["multisig", multisig_key, "vault", vault_index_u8, bump]`
+    and require `expectedKeyPtr` matches. -/
+@[noinline] def findCanonicalVaultBump
+    (expectedKeyPtr multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 184
+  rawStoreU64 buf tagMultisig
+  rawStoreU32 (buf + 8)  tagVault0
+  rawStoreU8  (buf + 12) tagVault1
+  rawStoreU8  (buf + 13) vaultIndex
+  writePdaMarker (buf + 15)
+  let outPtr := buf + 40
+  let slices := buf + 72
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 5
+  writeShaSlice slices 3 (buf + 13) 1
+  writeShaSlice slices 4 (buf + 14) 1
+  writeShaSlice slices 5 progIdPtr 32
+  writeShaSlice slices 6 (buf + 15) 21
+  let b ← findCanonicalBumpLoop slices 7 (buf + 14) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
+
+/-- Derive canonical Vault PDA bump (without an expected key, e.g. at `vaultTransactionCreate`). -/
+@[noinline] def deriveCanonicalVaultBump
+    (multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 184
+  rawStoreU64 buf tagMultisig
+  rawStoreU32 (buf + 8)  tagVault0
+  rawStoreU8  (buf + 12) tagVault1
+  rawStoreU8  (buf + 13) vaultIndex
+  writePdaMarker (buf + 15)
+  let outPtr := buf + 40
+  let slices := buf + 72
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 5
+  writeShaSlice slices 3 (buf + 13) 1
+  writeShaSlice slices 4 (buf + 14) 1
+  writeShaSlice slices 5 progIdPtr 32
+  writeShaSlice slices 6 (buf + 15) 21
+  findCanonicalBumpLoop slices 7 (buf + 14) outPtr 255
+
+/-- Derive canonical Vault PDA and write the 32-byte address into `outKeyPtr`, returning `bump`. -/
+@[noinline] def deriveCanonicalVaultAddress
+    (multisigKeyPtr progIdPtr outKeyPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
+  let buf ← rawStackAlloc 152
+  rawStoreU64 buf tagMultisig
+  rawStoreU32 (buf + 8)  tagVault0
+  rawStoreU8  (buf + 12) tagVault1
+  rawStoreU8  (buf + 13) vaultIndex
+  writePdaMarker (buf + 15)
+  let slices := buf + 40
+  writeShaSlice slices 0 buf 8
+  writeShaSlice slices 1 multisigKeyPtr 32
+  writeShaSlice slices 2 (buf + 8) 5
+  writeShaSlice slices 3 (buf + 13) 1
+  writeShaSlice slices 4 (buf + 14) 1
+  writeShaSlice slices 5 progIdPtr 32
+  writeShaSlice slices 6 (buf + 15) 21
+  findCanonicalBumpLoop slices 7 (buf + 14) outKeyPtr 255
 
 end LeanMultisig.Wire.Seeds
