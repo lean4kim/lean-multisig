@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>lean-multisig — Formally Verified, Zero-Heap Solana Multisig</title>
+  <meta name="description" content="Formally verified, zero-heap Solana multisig written in Lean 4, compiled directly to sBPF v3 bytecode, and wire-compatible with Squads v4." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #FAF5EB;
+      --surface: #FFFDF8;
+      --cream: #FBF0DF;
+      --ink: #161412;
+      --muted: #5A5148;
+      --accent: #C9361C;
+      --accent-hover: #AD2A13;
+      --border: 2.5px solid #161412;
+      --shadow: 4px 4px 0px #161412;
+      --shadow-sm: 2.5px 2.5px 0px #161412;
+      --radius: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    body {
+      background-color: var(--bg);
+      background-image: radial-gradient(rgba(22, 20, 18, 0.055) 1px, transparent 1px);
+      background-size: 20px 20px;
+      color: var(--ink);
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: none;
+    }
+
+    .container {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 0 24px;
+    }
+
+    /* Navigation */
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(250, 245, 235, 0.92);
+      backdrop-filter: blur(8px);
+      border-bottom: 2px solid rgba(22, 20, 18, 0.12);
+    }
+
+    .nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 72px;
+      gap: 16px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+    }
+
+    .brand img {
+      height: 38px;
+      width: auto;
+      display: block;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-weight: 600;
+      font-size: 0.95rem;
+    }
+
+    .nav-links a:hover {
+      color: var(--accent);
+    }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border: var(--border);
+      border-radius: 10px;
+      font-family: 'Space Grotesk', sans-serif;
+      font-weight: 700;
+      font-size: 0.95rem;
+      cursor: pointer;
+      transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .btn:hover {
+      transform: translate(-1px, -1px);
+      box-shadow: var(--shadow);
+    }
+
+    .btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 0 0 0 var(--ink);
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #FFFDF8;
+    }
+
+    .btn-primary:hover {
+      background: var(--accent-hover);
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    /* Hero */
+    .hero {
+      padding: 64px 0 48px;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 40px;
+      align-items: center;
+    }
+
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 14px;
+      background: var(--cream);
+      border: 2px solid var(--ink);
+      border-radius: 999px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      font-weight: 600;
+      margin-bottom: 20px;
+    }
+
+    /* 2-of-3 badge motif from logo */
+    .sig-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .sig-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+
+    .sig-dot.filled {
+      background: var(--accent);
+    }
+
+    .sig-dot.open {
+      border: 2px solid var(--ink);
+      background: transparent;
+    }
+
+    h1 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: clamp(2.25rem, 4.5vw, 3.35rem);
+      line-height: 1.08;
+      letter-spacing: -0.03em;
+      margin-bottom: 18px;
+    }
+
+    h1 .accent {
+      color: var(--accent);
+    }
+
+    .hero-sub {
+      font-size: 1.12rem;
+      color: var(--muted);
+      max-width: 560px;
+      margin-bottom: 28px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+    }
+
+    /* Hero Proof Card */
+    .badge-card {
+      background: var(--cream);
+      border: 3px solid var(--ink);
+      border-radius: 18px;
+      box-shadow: 6px 6px 0 var(--ink);
+      padding: 26px;
+      transform: rotate(-1deg);
+      transition: transform 0.2s ease;
+    }
+
+    .badge-card:hover {
+      transform: rotate(0deg);
+    }
+
+    .badge-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 14px;
+      margin-bottom: 18px;
+      border-bottom: 2px dashed rgba(22, 20, 18, 0.25);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+
+    .stat-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+
+    .stat-item {
+      background: var(--surface);
+      border: 2px solid var(--ink);
+      border-radius: 12px;
+      padding: 14px;
+    }
+
+    .stat-value {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.55rem;
+      font-weight: 700;
+      line-height: 1.1;
+      color: var(--ink);
+    }
+
+    .stat-value.red {
+      color: var(--accent);
+    }
+
+    .stat-label {
+      margin-top: 4px;
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    .badge-foot {
+      margin-top: 16px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.78rem;
+      color: var(--muted);
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    /* Sections */
+    section {
+      padding: 44px 0;
+    }
+
+    .section-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.8rem;
+      letter-spacing: -0.02em;
+      margin-bottom: 8px;
+    }
+
+    .section-sub {
+      color: var(--muted);
+      margin-bottom: 28px;
+      max-width: 620px;
+    }
+
+    /* Benefits 2x2 grid */
+    .benefits-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 24px;
+    }
+
+    .card-tag {
+      display: inline-block;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      background: var(--cream);
+      border: 1.5px solid var(--ink);
+      border-radius: 6px;
+      padding: 2px 8px;
+      margin-bottom: 12px;
+    }
+
+    .card h3 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.22rem;
+      margin-bottom: 8px;
+    }
+
+    .card p {
+      color: var(--muted);
+      font-size: 0.96rem;
+    }
+
+    code {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.86em;
+      background: var(--cream);
+      padding: 1px 6px;
+      border-radius: 5px;
+      border: 1px solid rgba(22, 20, 18, 0.16);
+    }
+
+    /* Architecture 3-col */
+    .arch-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+    }
+
+    .arch-card {
+      background: var(--cream);
+      border: var(--border);
+      border-radius: var(--radius);
+      padding: 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .arch-card h4 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 1.05rem;
+      margin-bottom: 8px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .arch-card ul {
+      list-style: none;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    .arch-card li {
+      padding: 4px 0;
+      padding-left: 16px;
+      position: relative;
+    }
+
+    .arch-card li::before {
+      content: "✓";
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+      font-weight: 700;
+    }
+
+    /* Quickstart Terminal */
+    .terminal {
+      background: var(--ink);
+      color: #FAF5EB;
+      border: var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .terminal-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 16px;
+      background: #24201C;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.8rem;
+      color: #C9BFB3;
+    }
+
+    .copy-btn {
+      background: transparent;
+      border: 1.5px solid rgba(250, 245, 235, 0.35);
+      color: #FAF5EB;
+      border-radius: 6px;
+      padding: 4px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.76rem;
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      border-color: var(--accent);
+      color: #FFFDF8;
+    }
+
+    pre {
+      padding: 18px 20px;
+      overflow-x: auto;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 0.88rem;
+      line-height: 1.7;
+    }
+
+    .cmd-comment {
+      color: #9A8F83;
+    }
+
+    .cmd-prompt {
+      color: #E06B53;
+      user-select: none;
+    }
+
+    /* Footer */
+    footer {
+      margin-top: 28px;
+      padding: 28px 0 44px;
+      border-top: 2px solid rgba(22, 20, 18, 0.14);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    footer a {
+      font-weight: 600;
+      color: var(--ink);
+      text-decoration: underline;
+      text-decoration-color: var(--accent);
+      text-underline-offset: 3px;
+    }
+
+    @media (max-width: 860px) {
+      .hero-grid,
+      .benefits-grid,
+      .arch-grid {
+        grid-template-columns: 1fr;
+      }
+
+      .badge-card {
+        transform: none;
+      }
+
+      .nav-links a.hide-sm {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="container nav">
+      <a href="#" class="brand" aria-label="lean-multisig home">
+        <img src="assets/logo.png" alt="lean-multisig logo" />
+      </a>
+      <nav class="nav-links">
+        <a href="#benefits" class="hide-sm">Benefits</a>
+        <a href="#proofs" class="hide-sm">Verification</a>
+        <a href="#quickstart" class="hide-sm">Quickstart</a>
+        <a href="https://github.com/lean4kim/lean-multisig" class="btn btn-primary" target="_blank" rel="noopener">
+          GitHub
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero">
+      <div class="hero-grid">
+        <div>
+          <div class="eyebrow">
+            <span class="sig-dots" aria-hidden="true">
+              <span class="sig-dot filled"></span>
+              <span class="sig-dot filled"></span>
+              <span class="sig-dot open"></span>
+            </span>
+            Lean 4 &rarr; sBPF v3 &middot; Zero Heap &middot; Squads v4
+          </div>
+          <h1>
+            Formally verified Solana multisig,
+            <span class="accent">14&times; smaller.</span>
+          </h1>
+          <p class="hero-sub">
+            Written in <strong>Lean 4</strong>, compiled directly to sBPF v3 bytecode via <code>lean-svm</code>, and wire-compatible as a drop-in replacement for Squads Protocol v4 (<code>@sqds/multisig</code>).
+          </p>
+          <div class="hero-actions">
+            <a href="#quickstart" class="btn btn-primary">Build &amp; Verify</a>
+            <a href="https://github.com/lean4kim/lean-multisig" class="btn btn-secondary" target="_blank" rel="noopener">
+              Explore Source
+            </a>
+          </div>
+        </div>
+
+        <aside class="badge-card" aria-label="Key binary and verification metrics">
+          <div class="badge-card-head">
+            <span>build/lean_multisig.so</span>
+            <span>SQDS4...pCf</span>
+          </div>
+          <div class="stat-list">
+            <div class="stat-item">
+              <div class="stat-value red">~101.8 KB</div>
+              <div class="stat-label">Full ELF (~59.1 KB core) vs 1.47 MB Squads v4</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-value">0 bytes</div>
+              <div class="stat-label">Dynamic heap allocation across all handlers</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-value red">0 sorryAx</div>
+              <div class="stat-label">Machine-checked Lean 4 model &amp; handler proofs</div>
+            </div>
+            <div class="stat-item">
+              <div class="stat-value">34 / 18</div>
+              <div class="stat-label">Full Squads v4 instructions / minimal core</div>
+            </div>
+          </div>
+          <div class="badge-foot">
+            <span>Standard axioms only</span>
+            <span>260-step diff fuzz</span>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="benefits">
+      <h2 class="section-title">Why lean-multisig</h2>
+      <p class="section-sub">
+        Proving security properties at the Lean handler and state-machine level eliminates entire bug classes before bytecode ever ships.
+      </p>
+
+      <div class="benefits-grid">
+        <article class="card">
+          <span class="card-tag">Formal Proofs</span>
+          <h3>Machine-Checked Invariants</h3>
+          <p>
+            Proves quorum disjointness, timelock &amp; staleness gating, uninitialized pre-state on <code>multisig_create_v2</code>, <code>SpendingLimit</code> ownership on close, and vault CPI/LUT key binding with zero <code>sorryAx</code>.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="card-tag">Zero Heap</span>
+          <h3>Tiny sBPF v3 Footprint</h3>
+          <p>
+            Compiles straight from Lean 4 to a ~101.8 KB ELF (~59.1 KB core) with zero heap allocations and zero-heap SHA-256 PDA verification — over 14&times; smaller than the 1,470,416-byte reference binary.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="card-tag">Drop-In</span>
+          <h3>Squads v4 Wire-Compatible</h3>
+          <p>
+            Matches Anchor 8-byte discriminators, <code>Custom(6000..6044)</code> errors, and <code>@sqds/multisig</code> SDK expectations across autonomous &amp; controlled multisigs, batches, spending limits, and tx buffers.
+          </p>
+        </article>
+
+        <article class="card">
+          <span class="card-tag">Tested</span>
+          <h3>Differential Fuzz &amp; Counterexamples</h3>
+          <p>
+            Validated by a 260-step differential fuzzer pairing <code>DiffOracle.lean</code> 1:1 against <code>lean_multisig.so</code>, plus Rust <code>LiteSVM</code>, TypeScript SDK suites, and executable Lean counterexample checks.
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <section id="proofs">
+      <h2 class="section-title">Verification Stack</h2>
+      <p class="section-sub">
+        Every layer from abstract consensus rules to sBPF account-meta serialization is checked in Lean 4.
+      </p>
+
+      <div class="arch-grid">
+        <div class="arch-card">
+          <h4>Model &amp; Refinement</h4>
+          <ul>
+            <li>Executable state machine</li>
+            <li>Approve/reject quorum exclusion</li>
+            <li>Wire &amp; bitmask refinement</li>
+            <li>Stale &amp; terminal-state guards</li>
+          </ul>
+        </div>
+        <div class="arch-card">
+          <h4>Handlers &amp; Effects</h4>
+          <ul>
+            <li>Fresh PDA uninit pre-state</li>
+            <li>Vault CPI &amp; LUT key binding</li>
+            <li>ProtectedAccount (6029) checks</li>
+            <li>SpendingLimit close isolation</li>
+          </ul>
+        </div>
+        <div class="arch-card">
+          <h4>Audit &amp; Testing</h4>
+          <ul>
+            <li><code>scripts/Axioms.lean</code> audit</li>
+            <li>Executable counterexamples</li>
+            <li>260-step Rust/Lean diff fuzzer</li>
+            <li><code>LiteSVM</code> &amp; <code>@sqds/multisig</code> tests</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="quickstart">
+      <h2 class="section-title">Quickstart</h2>
+      <p class="section-sub">
+        Build the sBPF binary, verify every Lean 4 theorem, and run the differential fuzzer locally.
+      </p>
+
+      <div class="terminal">
+        <div class="terminal-bar">
+          <span>lean-multisig</span>
+          <button class="copy-btn" id="copy-cmds" type="button">Copy</button>
+        </div>
+        <pre id="cmd-block"><span class="cmd-comment"># Build full (~101.8 KB) or core (~59.1 KB) sBPF ELF</span>
+<span class="cmd-prompt">$ </span>make
+
+<span class="cmd-comment"># Typecheck Lean 4 model, proofs &amp; audit axioms (0 sorryAx)</span>
+<span class="cmd-prompt">$ </span>make spec &amp;&amp; make proofs
+
+<span class="cmd-comment"># Run LiteSVM, TypeScript SDK &amp; 260-step diff fuzz tests</span>
+<span class="cmd-prompt">$ </span>make test &amp;&amp; make test-ts &amp;&amp; make diff-fuzz</pre>
+      </div>
+    </section>
+  </main>
+
+  <footer class="container">
+    <span>Built in Lean 4 &amp; compiled via <code>lean-svm</code>.</span>
+    <span>
+      <a href="https://github.com/lean4kim/lean-multisig" target="_blank" rel="noopener">github.com/lean4kim/lean-multisig</a>
+    </span>
+  </footer>
+
+  <script>
+    const copyBtn = document.getElementById('copy-cmds');
+    copyBtn.addEventListener('click', async () => {
+      const cmds = 'make\nmake spec && make proofs\nmake test && make test-ts && make diff-fuzz';
+      try {
+        await navigator.clipboard.writeText(cmds);
+        copyBtn.textContent = 'Copied!';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1600);
+      } catch {
+        copyBtn.textContent = 'Select & copy';
+      }
+    });
+  </script>
+</body>
+</html>
