@@ -39,14 +39,23 @@ open LeanMultisig.Wire
 -/
 namespace MultisigAcc
 
-abbrev offDisc             : UInt64 := 0
-abbrev offCreateKey        : UInt64 := 8
-abbrev offConfigAuthority  : UInt64 := 40
-abbrev offThreshold        : UInt64 := 72
-abbrev offTimeLock         : UInt64 := 74
-abbrev offTxIndex          : UInt64 := 78
-abbrev offStaleTxIndex     : UInt64 := 86
-abbrev offRentCollectorTag : UInt64 := 94
+account_struct MultisigHeader (@disc Discriminators.accMultisig) where
+  create_key              : pubkey
+  config_authority        : pubkey
+  threshold               : u16
+  time_lock               : u32
+  transaction_index       : u64
+  stale_transaction_index : u64
+  rent_collector_tag      : u8
+
+abbrev offDisc             : UInt64 := MultisigHeader.off_disc
+abbrev offCreateKey        : UInt64 := MultisigHeader.off_create_key
+abbrev offConfigAuthority  : UInt64 := MultisigHeader.off_config_authority
+abbrev offThreshold        : UInt64 := MultisigHeader.off_threshold
+abbrev offTimeLock         : UInt64 := MultisigHeader.off_time_lock
+abbrev offTxIndex          : UInt64 := MultisigHeader.off_transaction_index
+abbrev offStaleTxIndex     : UInt64 := MultisigHeader.off_stale_transaction_index
+abbrev offRentCollectorTag : UInt64 := MultisigHeader.off_rent_collector_tag
 abbrev memberSize          : UInt64 := 33
 
 /-- Validate owner, discriminator, and minimum size of a `Multisig` account, returning the offset of `bump`. -/
