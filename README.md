@@ -36,3 +36,9 @@ Formally verified, zero-heap Solana multisig written in **Lean 4**, compiled dir
   - `SpendingLimitIx.lean` — `multisig_add_spending_limit`, `multisig_remove_spending_limit`, `spending_limit_use` (SOL & SPL Token / Token-2022 `TransferChecked`).
   - `TransactionBufferIx.lean` — `transaction_buffer_create`, `transaction_buffer_extend`, `transaction_buffer_close`, `vault_transaction_create_from_buffer`.
   - `Entrypoint.lean` — full drop-in dispatch combining core + all extensions (including autonomous `ConfigAction::{Add,Remove}SpendingLimit`).
+
+## Release, Upgrade & CI Policy
+
+- **Production `ProgramConfig` Initializer**: `make` builds the dev/test ELF using the test fixture initializer (`GmaDrppBC7P5ARKV8g3djiwP89vz1jLK23V2GBjuAEGB`). Production deployments **must** build via `make release PROGRAM_CONFIG_INIT_KEY=<operator-pubkey>` (which rejects the test fixture key and produces `build/lean_multisig_release.so`), and can be verified with `make test-release`.
+- **In-Place Upgrade / Legacy Pending Transactions**: `Effects.VaultExec.executeApprovedMessage` derives vault and ephemeral PDA signer keys directly from stored account bumps (`VaultTxAcc.offVaultBump` / `VaultTxAcc.offEphemBumps`). Before upgrading an existing pre-hardening deployment in-place, execute, cancel, or close all legacy pending `VaultTransaction` and `Batch` accounts; any pre-hardening pending transaction with a mismatched stored bump will fail execution and must be recreated after upgrade.
+- **Geppetto Sibling Dependency**: `lakefile.toml` references `../geppetto` (local workspace checkout at `02dbb3527fba1dcd5b2413ed01041ea923c29fff`). In CI (`.github/workflows/ci.yml`), set repository variable `GEPPETTO_REPO` (or provide `../geppetto` in the runner workspace) so the workflow checks out `02dbb3527fba1dcd5b2413ed01041ea923c29fff` before building.

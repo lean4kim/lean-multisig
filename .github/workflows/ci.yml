@@ -25,10 +25,16 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Check local geppetto workspace dependency
+      - name: Provision geppetto workspace dependency
+        env:
+          GEPPETTO_REPO: ${{ vars.GEPPETTO_REPO }}
         run: |
+          if [ ! -d "../geppetto" ] && [ -n "$GEPPETTO_REPO" ]; then
+            git clone "$GEPPETTO_REPO" ../geppetto
+            git -C ../geppetto checkout 02dbb3527fba1dcd5b2413ed01041ea923c29fff
+          fi
           if [ ! -d "../geppetto" ]; then
-            echo "ERROR: lakefile.toml requires ../geppetto sibling checkout (not present in workspace)"
+            echo "ERROR: ../geppetto (02dbb3527fba1dcd5b2413ed01041ea923c29fff) is missing. Set vars.GEPPETTO_REPO or pre-populate ../geppetto."
             exit 1
           fi
 
