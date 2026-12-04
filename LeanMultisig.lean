@@ -1,0 +1,1 @@
+import LeanMultisig.Program.Entrypoint
