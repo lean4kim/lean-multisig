@@ -25,6 +25,16 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
 
+      - name: Check local geppetto workspace dependency
+        run: |
+          if [ ! -d "../geppetto" ]; then
+            echo "ERROR: lakefile.toml requires ../geppetto sibling checkout (not present in workspace)"
+            exit 1
+          fi
+
+      - name: Check Effects boundary
+        run: make check-effects-boundary
+
       - name: Build Lean spec & verify zero sorryAx proofs
         run: |
           make spec
@@ -37,10 +47,11 @@ jobs:
           make geppetto-core
           make
 
-      - name: Run Rust LiteSVM tests (full & geppetto)
+      - name: Run Rust LiteSVM tests (full, geppetto, core)
         run: |
           make test
           make test-geppetto
+          make test-core
 
       - name: Run @sqds/multisig TypeScript drop-in tests
         run: |

@@ -1082,5 +1082,348 @@ fn main() {
     .is_err());
     println!("[PASS] H5: vault_transaction_accounts_close with non-PDA empty proposal rejected");
 
+    // L1: Strict Borsh bool (reject non-0/1) & trailing-byte rejection
+    let (tx_l1, _) = tx_pda(&multisig, 7);
+    let mut cfg_l1 = Vec::new();
+    cfg_l1.extend_from_slice(&disc("global", "config_transaction_create"));
+    cfg_l1.extend_from_slice(&1u32.to_le_bytes()); // actions.len = 1
+    cfg_l1.push(2); // ChangeThreshold
+    cfg_l1.extend_from_slice(&2u16.to_le_bytes());
+    cfg_l1.push(0); // memo = None
+    send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(multisig, false),
+                AccountMeta::new(tx_l1, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: cfg_l1,
+        },
+    )
+    .expect("config_transaction_create L1 failed");
+
+    let (prop_l1, _) = proposal_pda(&multisig, 7);
+    let mut prop_l1_bad_bool = Vec::new();
+    prop_l1_bad_bool.extend_from_slice(&disc("global", "proposal_create"));
+    prop_l1_bad_bool.extend_from_slice(&7u64.to_le_bytes());
+    prop_l1_bad_bool.push(2); // invalid bool (must be 0 or 1)
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop_l1, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: prop_l1_bad_bool,
+        },
+    )
+    .is_err());
+
+    let mut prop_l1_ok = Vec::new();
+    prop_l1_ok.extend_from_slice(&disc("global", "proposal_create"));
+    prop_l1_ok.extend_from_slice(&7u64.to_le_bytes());
+    prop_l1_ok.push(0);
+    send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop_l1, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: prop_l1_ok,
+        },
+    )
+    .expect("proposal_create L1 failed");
+
+    let mut app_trailing = Vec::new();
+    app_trailing.extend_from_slice(&disc("global", "proposal_approve"));
+    app_trailing.push(0); // memo = None
+    app_trailing.push(0xaa); // unexpected trailing byte
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(prop_l1, false),
+            ],
+            data: app_trailing,
+        },
+    )
+    .is_err());
+    println!("[PASS] L1: non-0/1 bool and trailing instruction bytes rejected");
+
+    if is_full_build {
+        // Create controlled multisig B (1 member, config_authority = m1) for M6, C2, C4
+        let create_key_b = Keypair::new();
+        let (multisig_b, _) = multisig_pda(&create_key_b.pubkey());
+        let (vault0_b, _) = vault_pda(&multisig_b, 0);
+        let mut create_b = Vec::new();
+        create_b.extend_from_slice(&disc("global", "multisig_create_v2"));
+        create_b.push(1); // config_authority = Some(m1)
+        create_b.extend_from_slice(m1.pubkey().as_ref());
+        create_b.extend_from_slice(&1u16.to_le_bytes()); // threshold = 1
+        create_b.extend_from_slice(&1u32.to_le_bytes()); // members.len = 1
+        create_b.extend_from_slice(m1.pubkey().as_ref());
+        create_b.push(7);
+        create_b.extend_from_slice(&0u32.to_le_bytes()); // time_lock = 0
+        create_b.push(0); // rent_collector = None
+        create_b.push(0); // memo = None
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &create_key_b],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(program_config, false),
+                    AccountMeta::new(treasury.pubkey(), false),
+                    AccountMeta::new(multisig_b, false),
+                    AccountMeta::new_readonly(create_key_b.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: create_b,
+            },
+        )
+        .expect("multisig_create_v2 B failed");
+
+        // M6: multisig_add_member grows multisig account capacity
+        let len_before = svm.get_account(&multisig_b).unwrap().data.len();
+        let mut add_mem = Vec::new();
+        add_mem.extend_from_slice(&disc("global", "multisig_add_member"));
+        add_mem.extend_from_slice(m2.pubkey().as_ref());
+        add_mem.push(7);
+        add_mem.push(0); // memo = None
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(multisig_b, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: add_mem,
+            },
+        )
+        .expect("multisig_add_member failed");
+        let len_after = svm.get_account(&multisig_b).unwrap().data.len();
+        assert!(len_after > len_before);
+        let mut add_mem3 = Vec::new();
+        add_mem3.extend_from_slice(&disc("global", "multisig_add_member"));
+        add_mem3.extend_from_slice(m3.pubkey().as_ref());
+        add_mem3.push(7);
+        add_mem3.push(0); // memo = None
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(multisig_b, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: add_mem3,
+            },
+        )
+        .expect("multisig_add_member #3 failed");
+        let len_after_3 = svm.get_account(&multisig_b).unwrap().data.len();
+        assert_eq!(len_after_3, len_after + 33);
+        println!("[PASS] M6: multisig_add_member grew account capacity ({len_before} -> {len_after} -> {len_after_3} bytes)");
+
+        // Add spending limit on multisig_b for C2 & C4
+        let sl_create_key = Keypair::new();
+        let (sl_b, _) = Address::find_program_address(
+            &[
+                b"multisig",
+                multisig_b.as_ref(),
+                b"spending_limit",
+                sl_create_key.pubkey().as_ref(),
+            ],
+            &SQUADS_V4_PROGRAM_ID,
+        );
+        let mut add_sl = Vec::new();
+        add_sl.extend_from_slice(&disc("global", "multisig_add_spending_limit"));
+        add_sl.extend_from_slice(sl_create_key.pubkey().as_ref());
+        add_sl.push(0); // vault_index = 0
+        add_sl.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref()); // mint = SOL (SystemProgram)
+        add_sl.extend_from_slice(&1_000_000_000u64.to_le_bytes()); // amount = 1 SOL
+        add_sl.push(0); // period = OneTime
+        add_sl.extend_from_slice(&1u32.to_le_bytes()); // members.len = 1
+        add_sl.extend_from_slice(m1.pubkey().as_ref());
+        add_sl.extend_from_slice(&0u32.to_le_bytes()); // destinations.len = 0
+        add_sl.push(0); // memo = None
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig_b, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(sl_b, false),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: add_sl,
+            },
+        )
+        .expect("multisig_add_spending_limit failed");
+
+        // C2: multisig A attempts autonomous ConfigAction::RemoveSpendingLimit on multisig_b's sl_b
+        let sl_b_before = svm.get_account(&sl_b).unwrap();
+        let (tx_c2, _) = tx_pda(&multisig, 8);
+        let mut cfg_c2 = Vec::new();
+        cfg_c2.extend_from_slice(&disc("global", "config_transaction_create"));
+        cfg_c2.extend_from_slice(&1u32.to_le_bytes()); // actions.len = 1
+        cfg_c2.push(5); // ConfigAction::RemoveSpendingLimit
+        cfg_c2.extend_from_slice(sl_b.as_ref());
+        cfg_c2.push(0); // memo = None
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(multisig, false),
+                    AccountMeta::new(tx_c2, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: cfg_c2,
+            },
+        )
+        .expect("config_transaction_create C2 failed");
+
+        let (prop_c2, _) = proposal_pda(&multisig, 8);
+        let mut prop_c2_create = Vec::new();
+        prop_c2_create.extend_from_slice(&disc("global", "proposal_create"));
+        prop_c2_create.extend_from_slice(&8u64.to_le_bytes());
+        prop_c2_create.push(0);
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig, false),
+                    AccountMeta::new(prop_c2, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: prop_c2_create,
+            },
+        )
+        .expect("proposal_create C2 failed");
+
+        for voter in [&m1, &m2, &m3] {
+            let mut app = Vec::new();
+            app.extend_from_slice(&disc("global", "proposal_approve"));
+            app.push(0);
+            send_ix(
+                &mut svm,
+                &creator,
+                &[&creator, voter],
+                Instruction {
+                    program_id: SQUADS_V4_PROGRAM_ID,
+                    accounts: vec![
+                        AccountMeta::new_readonly(multisig, false),
+                        AccountMeta::new_readonly(voter.pubkey(), true),
+                        AccountMeta::new(prop_c2, false),
+                    ],
+                    data: app,
+                },
+            )
+            .expect("proposal_approve C2 failed");
+        }
+
+        assert!(send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(multisig, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(prop_c2, false),
+                    AccountMeta::new_readonly(tx_c2, false),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                    AccountMeta::new(sl_b, false), // cross-multisig target!
+                ],
+                data: disc("global", "config_transaction_execute").to_vec(),
+            },
+        )
+        .is_err());
+        let sl_b_after = svm.get_account(&sl_b).unwrap();
+        assert_eq!(sl_b_after.lamports, sl_b_before.lamports);
+        assert_eq!(sl_b_after.data, sl_b_before.data);
+        println!("[PASS] C2: cross-multisig RemoveSpendingLimit rejected & target unchanged");
+
+        // C4: spending_limit_use with unvalidated transfer program rejected & vault balance unchanged
+        svm.airdrop(&vault0_b, 1_000_000_000).unwrap();
+        let vault0_b_before = svm.get_account(&vault0_b).unwrap().lamports;
+        let mut use_sl = Vec::new();
+        use_sl.extend_from_slice(&disc("global", "spending_limit_use"));
+        use_sl.extend_from_slice(&100_000u64.to_le_bytes());
+        use_sl.push(9); // decimals
+        use_sl.push(0); // memo = None
+        assert!(send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, &m1],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig_b, false),
+                    AccountMeta::new_readonly(m1.pubkey(), true),
+                    AccountMeta::new(sl_b, false),
+                    AccountMeta::new(vault0_b, false),
+                    AccountMeta::new(recipient.pubkey(), false),
+                    AccountMeta::new_readonly(SQUADS_V4_PROGRAM_ID, false), // fake transfer program!
+                ],
+                data: use_sl,
+            },
+        )
+        .is_err());
+        let vault0_b_after = svm.get_account(&vault0_b).unwrap().lamports;
+        assert_eq!(vault0_b_after, vault0_b_before);
+        println!("[PASS] C4: spending_limit_use with invalid transfer program rejected & vault unchanged");
+    }
+
     println!("\nAll Squads v4 drop-in LiteSVM compatibility tests PASSED!");
 }

@@ -27,6 +27,16 @@ test: build/lean_multisig.so
 test-geppetto: build/lean_multisig_geppetto.so
 	LEAN_MULTISIG_SO=build/lean_multisig_geppetto.so cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
 
+test-core: core
+	LEAN_MULTISIG_SO=build/lean_multisig_core.so cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
+
+check-effects-boundary:
+	@if grep -rn "sysInvokeSignedC\|accLamportsOffset" LeanMultisig/Program/ LeanMultisig/Geppetto/; then \
+		echo "ERROR: raw CPI or lamport mutation found outside LeanMultisig/Effects/"; \
+		exit 1; \
+	fi
+	@echo "[PASS] Effects boundary check: no sysInvokeSignedC or accLamportsOffset in Program/ or Geppetto/"
+
 test-ts: build/lean_multisig.so
 	npm --prefix tests/ts test
 
@@ -39,4 +49,4 @@ proofs:
 clean:
 	rm -rf build
 
-.PHONY: spec test test-geppetto test-ts diff-fuzz proofs clean
+.PHONY: spec test test-geppetto test-core test-ts diff-fuzz proofs check-effects-boundary clean
