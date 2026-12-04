@@ -1,0 +1,39 @@
+/-
+  scripts/Axioms.lean
+  Prints the axiom dependencies of every theorem in `LeanMultisig`.
+  Every theorem must depend only on standard Lean axioms (`propext`, `Quot.sound`, `Classical.choice`)
+  with zero `sorryAx`.
+-/
+import LeanMultisig
+
+#print axioms LeanMultisig.Program.entrypoint_succeeds
+
+#print axioms LeanMultisig.Model.Proofs.checkInvariant_sound
+#print axioms LeanMultisig.Model.Proofs.multisigCreate_valid
+#print axioms LeanMultisig.Model.Proofs.cutoff_pos
+#print axioms LeanMultisig.Model.Proofs.cutoff_add_threshold
+#print axioms LeanMultisig.Model.Proofs.approve_and_reject_cannot_both_reach_quorum
+#print axioms LeanMultisig.Model.Proofs.proposalApprove_preserves_disjoint_and_nodup
+#print axioms LeanMultisig.Model.Proofs.proposalReject_preserves_disjoint_and_nodup
+#print axioms LeanMultisig.Model.Proofs.proposalCreate_requires_initiate
+#print axioms LeanMultisig.Model.Proofs.proposalActivate_requires_initiate
+#print axioms LeanMultisig.Model.Proofs.proposalApprove_requires_vote
+#print axioms LeanMultisig.Model.Proofs.proposalReject_requires_vote
+#print axioms LeanMultisig.Model.Proofs.proposalCancel_requires_vote
+#print axioms LeanMultisig.Model.Proofs.configTransactionExecute_requires_execute
+#print axioms LeanMultisig.Model.Proofs.vaultTransactionExecute_requires_execute
+#print axioms LeanMultisig.Model.Proofs.proposalApprove_approved_implies_threshold
+#print axioms LeanMultisig.Model.Proofs.configTransactionExecute_requires_approved_and_timelock
+#print axioms LeanMultisig.Model.Proofs.vaultTransactionExecute_requires_approved_and_timelock
+#print axioms LeanMultisig.Model.Proofs.stale_blocks_approve
+#print axioms LeanMultisig.Model.Proofs.stale_blocks_reject
+#print axioms LeanMultisig.Model.Proofs.stale_blocks_config_execute
+#print axioms LeanMultisig.Model.Proofs.stale_blocks_vault_execute
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_activate
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_approve
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_reject
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_cancel
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_config_execute
+#print axioms LeanMultisig.Model.Proofs.terminal_blocks_vault_execute
+#print axioms LeanMultisig.Model.Proofs.configTransactionExecute_preserves_valid
+#print axioms LeanMultisig.Model.Proofs.applyConfigAction_consensus_invalidates
