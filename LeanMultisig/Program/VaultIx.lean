@@ -11,6 +11,8 @@ import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
+import LeanMultisig.Effects.Init
+import LeanMultisig.Effects.Close
 import LeanMultisig.Effects.VaultExec
 
 namespace LeanMultisig.Program.VaultIx
@@ -20,6 +22,8 @@ open LeanSVM.CPI
 open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
+open LeanMultisig.Effects.Init
+open LeanMultisig.Effects.Close
 open LeanMultisig.Effects.VaultExec
 
 @[noinline] def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=

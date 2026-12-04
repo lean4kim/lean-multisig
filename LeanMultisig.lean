@@ -9,6 +9,9 @@ import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
+import LeanMultisig.Effects.Close
+import LeanMultisig.Effects.Init
+import LeanMultisig.Effects.SpendingLimit
 import LeanMultisig.Effects.VaultExec
 import LeanMultisig.Program.ConfigIx
 import LeanMultisig.Program.ProposalIx

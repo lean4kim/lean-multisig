@@ -13,6 +13,7 @@ import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
+import LeanMultisig.Effects.Init
 
 namespace LeanMultisig.Program.ProgramConfigIx
 
@@ -20,6 +21,7 @@ open LeanSVM
 open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
+open LeanMultisig.Effects.Init
 
 /-- `"program_config"` (14 bytes LE): `8 + 4 + 2`. -/
 abbrev tagProgramConfig0 : UInt64 := 0x5f6d6172676f7270

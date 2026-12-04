@@ -15,6 +15,9 @@ import LeanMultisig.Program.Helpers
 import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.SpendingLimitIx
 import LeanMultisig.Program.ProgramConfigIx
+import LeanMultisig.Effects.Init
+import LeanMultisig.Effects.Close
+import LeanMultisig.Effects.SpendingLimit
 
 namespace LeanMultisig.Program.ConfigIx
 
@@ -23,6 +26,9 @@ open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 open LeanMultisig.Program.VaultIx
+open LeanMultisig.Effects.Init
+open LeanMultisig.Effects.Close
+open LeanMultisig.Effects.SpendingLimit
 open LeanMultisig.Program.SpendingLimitIx
 open LeanMultisig.Program.ProgramConfigIx
 
@@ -565,11 +571,8 @@ decreasing_by
       let numRem := if totalAccs ≥ 6 then totalAccs - 6 else totalAccs - 5
       SolanaM.require (off1 + 32 ≤ txLen) Err.borshIoError
       let slAcc ← findAccByKey remAccsPtr (txPtr + off1) 0 numRem
-      AccountView.requireWritable slAcc
-      requireSpendingLimitFor slAcc multisig progId
-      let aliased ← pubkeyEq (AccountView.keyPtr slAcc) (AccountView.keyPtr rentPayer)
-      SolanaM.require (!aliased) Errors.invalidAccount
-      closeAccount slAcc rentPayer
+      let sl ← validateSpendingLimitFor slAcc multisig progId
+      closeSpendingLimit sl rentPayer
       applyActionsLoop multisig txPtr txLen (off1 + 32) (rem - 1) tmp totalAccs allAccsPtr progId now
     else if tag == 6 then -- SetRentCollector
       let (hasRc, rcPtr, off2) ← Borsh.readOptionPubkey txPtr txLen off1

@@ -14,6 +14,7 @@ import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
+import LeanMultisig.Effects.Init
 
 namespace LeanMultisig.Program.ProposalIx
 
@@ -21,6 +22,7 @@ open LeanSVM
 open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
+open LeanMultisig.Effects.Init
 
 @[noinline] private def findProposalBump
     (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=

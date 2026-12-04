@@ -6,13 +6,15 @@ import LeanSVM
 import Geppetto
 import LeanMultisig.Wire.Discriminators
 import LeanMultisig.Wire.Errors
-import LeanMultisig.Geppetto.ConfigIx
-import LeanMultisig.Geppetto.ProposalIx
-import LeanMultisig.Geppetto.VaultIx
+import LeanMultisig.Wire.Borsh
+import LeanMultisig.Program.ConfigIx
+import LeanMultisig.Program.ProposalIx
+import LeanMultisig.Program.VaultIx
 
 open LeanSVM
 open Geppetto
 open LeanMultisig.Wire
+open LeanMultisig.Program
 
 namespace LeanMultisig.Geppetto.Core
 
@@ -22,7 +24,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   let (disc, _payloadPtr, _payloadLen) ← Geppetto.Entrypoint.splitTag8 ixPtr ixLen
   if disc == Discriminators.ixMultisigCreateV2 then
     Geppetto.require (numAccs ≥ 6) ProgramError.notEnoughAccountKeys
-    ConfigIx.multisigCreateV2 a0 progId ixPtr ixLen
+    ConfigIx.multisigCreateV2 a0 progId ixPtr ixLen (enforceFee := false)
   else if disc == Discriminators.ixProposalCreate then
     Geppetto.require (numAccs ≥ 5) ProgramError.notEnoughAccountKeys
     ProposalIx.proposalCreate a0 progId ixPtr ixLen

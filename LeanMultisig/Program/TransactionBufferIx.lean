@@ -14,6 +14,8 @@ import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
 import LeanMultisig.Program.VaultIx
+import LeanMultisig.Effects.Init
+import LeanMultisig.Effects.Close
 
 namespace LeanMultisig.Program.TransactionBufferIx
 
@@ -22,6 +24,8 @@ open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 open LeanMultisig.Program.VaultIx
+open LeanMultisig.Effects.Init
+open LeanMultisig.Effects.Close
 
 abbrev MAX_BUFFER_SIZE : UInt64 := 10128
 

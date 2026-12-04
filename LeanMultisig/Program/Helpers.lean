@@ -93,55 +93,6 @@ decreasing_by
   let isExec ← AccountView.isExecutable sysProg
   SolanaM.require isExec Errors.invalidAccount
 
-/-- Allocate + Assign a PDA account via `SystemProgram::Allocate` (opcode 8) and
-    `SystemProgram::Assign` (opcode 1), plus `SystemProgram::Transfer` (opcode 2) for rent.
-    Validates the executable System Program, requires `pdaAcc` to be initially empty and
-    System-owned, and verifies resulting ownership and data length after CPI. -/
-@[noinline] def allocateAndAssignPda
-    (sysProg payer pdaAcc : AccountView)
-    (progId : Ptr) (space : UInt64)
-    (signersArrPtr : Ptr) : SolanaM Unit := do
-  requireSystemProgram sysProg
-  let initLen ← AccountView.dataLen pdaAcc
-  SolanaM.require (initLen == 0) Err.accountAlreadyInitialized
-  let initSysOwned ← isZero32 (AccountView.ownerPtr pdaAcc)
-  SolanaM.require initSysOwned Errors.illegalAccountOwner
-  let curLamports ← AccountView.lamports pdaAcc
-  let minRent := rentExemptMinimum space
-  if curLamports < minRent then
-    let needed := minRent - curLamports
-    systemTransfer sysProg payer pdaAcc needed
-  -- Allocate `space` bytes (opcode 8)
-  -- 40B ix + 16B meta + 56B info + 16B data = 128 bytes
-  let buf ← stackAlloc 128
-  let metas := buf + 40
-  let infos := buf + 56
-  let data  := buf + 112
-  storeU32 data 0 8
-  storeU64 data 4 space
-  writeMeta metas pdaAcc 1 1
-  writeAccountInfo infos pdaAcc
-  writeInstruction buf (AccountView.keyPtr sysProg) metas 1 data 12
-  let rc1 ← sysInvokeSignedC buf infos 1 signersArrPtr 1
-  SolanaM.require (rc1 == 0) rc1
-  -- Assign owner to `progId` (opcode 1)
-  -- Reuse `buf`: data is 36 bytes [1u32, progId(32B)]
-  let buf2 ← stackAlloc 152
-  let metas2 := buf2 + 40
-  let infos2 := buf2 + 56
-  let data2  := buf2 + 112
-  storeU32 data2 0 1
-  pubkeyCopy (data2 + 4) progId
-  writeMeta metas2 pdaAcc 1 1
-  writeAccountInfo infos2 pdaAcc
-  writeInstruction buf2 (AccountView.keyPtr sysProg) metas2 1 data2 36
-  let rc2 ← sysInvokeSignedC buf2 infos2 1 signersArrPtr 1
-  SolanaM.require (rc2 == 0) rc2
-  let postOwned ← pubkeyEq (AccountView.ownerPtr pdaAcc) progId
-  SolanaM.require postOwned Errors.illegalAccountOwner
-  let postLen ← AccountView.dataLen pdaAcc
-  SolanaM.require (postLen == space) Err.invalidAccountData
-
 /-- Build a 1-signer `SolSignerSeeds` array for 3 seeds `(s0, s1, bump)` in `sbuf` (64 bytes). -/
 @[inline] def writePdaSigner3
     (sbuf p0 : Ptr) (l0 : UInt64) (p1 : Ptr) (l1 : UInt64) (p2 : Ptr) (l2 : UInt64) : SolanaM Ptr := do
@@ -249,23 +200,5 @@ decreasing_by
 /-- Signed 64-bit `a > b` via sign-bit flip (two's-complement monotonic order). -/
 @[inline] def i64Gt (a b : UInt64) : Bool :=
   (a ^^^ 0x8000000000000000) > (b ^^^ 0x8000000000000000)
-
-/-- Close a program-owned account: require distinct writable accounts, transfer all lamports
-    to `dest`, zero all data bytes, reset data length to 0, and reassign owner to System Program. -/
-@[noinline] def closeAccount (acc dest : AccountView) : SolanaM Unit := do
-  AccountView.requireWritable acc
-  AccountView.requireWritable dest
-  let aliased ← pubkeyEq (AccountView.keyPtr acc) (AccountView.keyPtr dest)
-  SolanaM.require (!aliased) Errors.invalidAccount
-  let accLamports ← AccountView.lamports acc
-  let destLamports ← AccountView.lamports dest
-  let newDest ← checkedAdd64 destLamports accLamports
-  AccountView.setLamports dest newDest
-  AccountView.setLamports acc 0
-  let dlen ← AccountView.dataLen acc
-  if dlen > 0 then
-    zeroBytes (AccountView.dataPtr acc) dlen 0
-    rawStoreU64 (acc + ABI.accDataLenOffset) 0
-  zeroBytes (AccountView.ownerPtr acc) 32 0
 
 end LeanMultisig.Program.Helpers

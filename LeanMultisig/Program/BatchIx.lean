@@ -15,6 +15,8 @@ import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
 import LeanMultisig.Program.VaultIx
+import LeanMultisig.Effects.Init
+import LeanMultisig.Effects.Close
 import LeanMultisig.Effects.VaultExec
 
 namespace LeanMultisig.Program.BatchIx
@@ -24,6 +26,8 @@ open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 open LeanMultisig.Program.VaultIx
+open LeanMultisig.Effects.Init
+open LeanMultisig.Effects.Close
 open LeanMultisig.Effects.VaultExec
 
 /-! `Batch` account layout (`91` bytes). -/
