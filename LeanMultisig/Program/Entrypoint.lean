@@ -10,6 +10,7 @@ import LeanMultisig.Program.ProposalIx
 import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.ProgramConfigIx
 import LeanMultisig.Program.BatchIx
+import LeanMultisig.Program.SpendingLimitIx
 
 open LeanSVM
 open LeanMultisig.Wire
@@ -102,6 +103,15 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if disc == Discriminators.ixBatchAccountsClose then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     BatchIx.batchAccountsClose a0 progId
+  else if disc == Discriminators.ixMultisigAddSpendingLimit then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SpendingLimitIx.multisigAddSpendingLimit a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigRemoveSpendingLimit then
+    SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    SpendingLimitIx.multisigRemoveSpendingLimit a0 progId
+  else if disc == Discriminators.ixSpendingLimitUse then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    SpendingLimitIx.spendingLimitUse input a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

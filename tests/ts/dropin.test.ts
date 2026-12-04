@@ -832,6 +832,142 @@ async function main() {
   assert.equal(svm.getAccount(addr(batchPropPda)).exists, false);
   console.log("[PASS] @sqds/multisig Batch full lifecycle (create, add x2, exec x2, close)");
 
+  // 7. SpendingLimit lifecycle via @sqds/multisig (controlled multisig)
+  const ctrlCreateKey = Keypair.generate();
+  const [ctrlMsPda] = multisig.getMultisigPda({
+    createKey: ctrlCreateKey.publicKey,
+  });
+  const [ctrlVaultPda] = multisig.getVaultPda({
+    multisigPda: ctrlMsPda,
+    index: 0,
+  });
+  svm.airdrop(addr(ctrlVaultPda), BigInt(5 * LAMPORTS_PER_SOL) as never);
+
+  const slCreateKey = Keypair.generate().publicKey;
+  const [slPda] = multisig.getSpendingLimitPda({
+    multisigPda: ctrlMsPda,
+    createKey: slCreateKey,
+  });
+  const slDest = Keypair.generate().publicKey;
+
+  sendIx(
+    svm,
+    alice,
+    [ctrlCreateKey],
+    [
+      multisig.instructions.multisigCreateV2({
+        treasury: treasury.publicKey,
+        creator: alice.publicKey,
+        multisigPda: ctrlMsPda,
+        configAuthority: alice.publicKey,
+        threshold: 1,
+        members: [{ key: alice.publicKey, permissions: Permissions.all() }],
+        timeLock: 0,
+        createKey: ctrlCreateKey.publicKey,
+        rentCollector: alice.publicKey,
+      }),
+      multisig.instructions.multisigAddSpendingLimit({
+        multisigPda: ctrlMsPda,
+        configAuthority: alice.publicKey,
+        spendingLimit: slPda,
+        rentPayer: alice.publicKey,
+        createKey: slCreateKey,
+        vaultIndex: 0,
+        mint: PublicKey.default,
+        amount: BigInt(100_000_000),
+        period: multisig.generated.Period.Day,
+        members: [bob.publicKey],
+        destinations: [slDest],
+      }),
+    ],
+    "controlled multisig + addSpendingLimit"
+  );
+
+  const slAcc = await multisig.accounts.SpendingLimit.fromAccountAddress(
+    connection,
+    slPda
+  );
+  assert.equal(BigInt(slAcc.remainingAmount.toString()), 100_000_000n);
+
+  sendIx(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.spendingLimitUse({
+        multisigPda: ctrlMsPda,
+        member: bob.publicKey,
+        spendingLimit: slPda,
+        vaultIndex: 0,
+        amount: 60_000_000,
+        decimals: 9,
+        destination: slDest,
+      }),
+    ],
+    "spendingLimitUse(0.06 SOL)"
+  );
+  assert.equal(svm.getBalance(addr(slDest)), 60_000_000n);
+
+  // Exceeding remaining 0.04 SOL must fail with SpendingLimitExceeded (6026)
+  sendIxExpectFail(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.spendingLimitUse({
+        multisigPda: ctrlMsPda,
+        member: bob.publicKey,
+        spendingLimit: slPda,
+        vaultIndex: 0,
+        amount: 50_000_000,
+        decimals: 9,
+        destination: slDest,
+      }),
+    ],
+    "spendingLimitUse exceeded"
+  );
+
+  // Advance clock by > 1 day (86401s) -> limit resets!
+  const clk3 = svm.getClock();
+  clk3.unixTimestamp += 86401n;
+  svm.setClock(clk3);
+  svm.expireBlockhash();
+  sendIx(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.spendingLimitUse({
+        multisigPda: ctrlMsPda,
+        member: bob.publicKey,
+        spendingLimit: slPda,
+        vaultIndex: 0,
+        amount: 50_000_000,
+        decimals: 9,
+        destination: slDest,
+      }),
+    ],
+    "spendingLimitUse after Day reset"
+  );
+  assert.equal(svm.getBalance(addr(slDest)), 110_000_000n);
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.multisigRemoveSpendingLimit({
+        multisigPda: ctrlMsPda,
+        configAuthority: alice.publicKey,
+        spendingLimit: slPda,
+        rentCollector: alice.publicKey,
+      }),
+    ],
+    "multisigRemoveSpendingLimit"
+  );
+  assert.equal(svm.getAccount(addr(slPda)).exists, false);
+  console.log("[PASS] @sqds/multisig SpendingLimit (add, use, exceeded, Day reset, remove)");
+
   console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
 }
 
