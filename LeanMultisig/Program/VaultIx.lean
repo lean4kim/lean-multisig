@@ -176,21 +176,29 @@ decreasing_by
   copyFwd (txPtr + VaultTxAcc.offEphemBumps) msgPtr msgLen.toUInt64 0
   rawStoreU8  (txPtr + VaultTxAcc.offVaultBump) vaultBump
 
-/-- Collect up to 32 remaining `AccountView`s into a stack array `accsPtr` (`8` bytes per `AccountView`). -/
-@[noinline] private def collectRemainingAccs (cursor : Ptr) (remIdx count : UInt64) (accsPtr : Ptr) : SolanaM Unit := do
-  if h : remIdx < count then
-    rawStoreU64 (accsPtr + remIdx * 8) cursor
+/-- Collect all `totalAccs` `AccountView`s into `allAccsPtr`, resolving duplicate stubs (`dup != 0xFF`)
+    to the canonical `AccountView` at `allAccs[dup]`. -/
+@[noinline] private def collectAllAccs (cursor : Ptr) (idx count : UInt64) (allAccsPtr : Ptr) : SolanaM Unit := do
+  if h : idx < count then
+    let dup ← rawLoadU8 cursor
+    let resolved ←
+      if dup == ABI.nonDupMarker then
+        pure cursor
+      else
+        SolanaM.require (dup.toUInt64 < idx) Err.invalidAccountData
+        rawLoadU64 (allAccsPtr + dup.toUInt64 * 8)
+    rawStoreU64 (allAccsPtr + idx * 8) resolved
     let next ← AccountView.nextCursor cursor
-    collectRemainingAccs next (remIdx + 1) count accsPtr
+    collectAllAccs next (idx + 1) count allAccsPtr
   else
     return ()
-termination_by count.toNat - remIdx.toNat
+termination_by count.toNat - idx.toNat
 decreasing_by
-  have hlt : remIdx.toNat < count.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have hlt : idx.toNat < count.toNat := UInt64.lt_iff_toNat_lt.mp h
   have h1 : (1 : UInt64).toNat = 1 := rfl
   have hsz : count.toNat < UInt64.size := count.toBitVec.isLt
   have hszVal : UInt64.size = 18446744073709551616 := rfl
-  have hadd : (remIdx + 1).toNat = remIdx.toNat + 1 := by
+  have hadd : (idx + 1).toNat = idx.toNat + 1 := by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
@@ -199,7 +207,7 @@ decreasing_by
     (ixAccIdxsPtr : Ptr) (numIxAccs : UInt64)
     (numSigners numWritableSigned numReadonlySigned numWritableUnsigned : UInt8)
     (remAccsPtr : Ptr) (numRem : UInt64)
-    (vaultKeyPtr : Ptr)
+    (protPropKeyPtr protMsKeyPtr protTxKeyPtr : Ptr)
     (metasPtr infosPtr : Ptr) (i : UInt64) : SolanaM Unit := do
   if h : i < numIxAccs then
     let accIdx ← rawLoadU8 (ixAccIdxsPtr + i)
@@ -212,11 +220,18 @@ decreasing_by
       else
         let unsignedIdx := accIdx - numSigners
         if unsignedIdx < numWritableUnsigned then 1 else 0
+    if isWritable == 1 then
+      let accKey := AccountView.keyPtr acc
+      let eqP ← pubkeyEq accKey protPropKeyPtr
+      SolanaM.require (!eqP) Errors.protectedAccount
+      let eqM ← pubkeyEq accKey protMsKeyPtr
+      SolanaM.require (!eqM) Errors.protectedAccount
+      let eqT ← pubkeyEq accKey protTxKeyPtr
+      SolanaM.require (!eqT) Errors.protectedAccount
     let _ := numReadonlySigned
-    let _ := vaultKeyPtr
     writeMeta (metasPtr + i * 16) acc isWritable isSigner
     writeAccountInfo (infosPtr + i * 56) acc
-    buildCpiAccounts ixAccIdxsPtr numIxAccs numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem vaultKeyPtr metasPtr infosPtr (i + 1)
+    buildCpiAccounts ixAccIdxsPtr numIxAccs numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem protPropKeyPtr protMsKeyPtr protTxKeyPtr metasPtr infosPtr (i + 1)
   else
     return ()
 termination_by numIxAccs.toNat - i.toNat
@@ -234,7 +249,7 @@ decreasing_by
     (txPtr txLen : Ptr) (off rem : UInt64)
     (numSigners numWritableSigned numReadonlySigned numWritableUnsigned : UInt8)
     (remAccsPtr : Ptr) (numRem : UInt64)
-    (vaultKeyPtr signersArrPtr cpiBuf : Ptr) : SolanaM Unit := do
+    (protPropKeyPtr protMsKeyPtr protTxKeyPtr signersArrPtr cpiBuf : Ptr) : SolanaM Unit := do
   if h : rem == 0 then return ()
   else
     -- CompiledInstruction: program_id_index(u8), account_indexes(SmallVec<u8, u8>), data(SmallVec<u16, u8>)
@@ -255,12 +270,12 @@ decreasing_by
 
     let metasPtr := cpiBuf + 40
     let infosPtr := cpiBuf + 552
-    buildCpiAccounts ixAccIdxsPtr numIxAccs numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem vaultKeyPtr metasPtr infosPtr 0
+    buildCpiAccounts ixAccIdxsPtr numIxAccs numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem protPropKeyPtr protMsKeyPtr protTxKeyPtr metasPtr infosPtr 0
     writeInstruction cpiBuf (AccountView.keyPtr progAcc) metasPtr numIxAccs dataPtr dataLen
     let rc ← sysInvokeSignedC cpiBuf infosPtr numIxAccs signersArrPtr 1
     SolanaM.require (rc == 0) rc
 
-    execCompiledIxs txPtr txLen nextOff (rem - 1) numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem vaultKeyPtr signersArrPtr cpiBuf
+    execCompiledIxs txPtr txLen nextOff (rem - 1) numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem protPropKeyPtr protMsKeyPtr protTxKeyPtr signersArrPtr cpiBuf
 termination_by rem.toNat
 decreasing_by
   have hne : rem ≠ 0 := by intro h0; simp [h0] at h
@@ -339,7 +354,7 @@ decreasing_by
       4..N. `remaining_accounts` (accounts referenced by `VaultTransactionMessage.account_keys`)
 -/
 @[noinline] def vaultTransactionExecute (input a0 : AccountView) (progId : Ptr) : SolanaM Unit := do
-  let remAccsPtr ← stackAlloc 256
+  let allAccsPtr ← stackAlloc 288
   let sbuf ← stackAlloc 96
   let tagBuf ← stackAlloc 16
   let cpiBuf ← stackAlloc 2368
@@ -400,12 +415,12 @@ decreasing_by
   SolanaM.require (keysEnd ≤ txLen) Errors.invalidTransactionMessage
   let (numIxsU8, off6) ← Borsh.readU8 txPtr txLen keysEnd
 
-  -- Collect remaining accounts (hoist all stackAllocs before recursive collectRemainingAccs)
+  -- Collect all accounts (resolving any duplicate stubs) and slice remaining_accounts = allAccs[4..]
   let numRem := totalAccs - 4
-  SolanaM.require (numRem ≤ 32) Errors.invalidNumberOfAccounts
+  SolanaM.require (totalAccs ≤ 36) Errors.invalidNumberOfAccounts
   SolanaM.require (numRem ≥ numKeys) Errors.invalidNumberOfAccounts
-  let firstRem ← AccountView.nextCursor member
-  collectRemainingAccs firstRem 0 numRem remAccsPtr
+  collectAllAccs a0 0 totalAccs allAccsPtr
+  let remAccsPtr := allAccsPtr + 32
 
   -- Build Vault PDA signer seeds: `["multisig", multisig_key, "vault", vault_index, vault_bump]`
   let vaultIndex ← rawLoadU8 (txPtr + VaultTxAcc.offVaultIndex)
@@ -419,10 +434,73 @@ decreasing_by
   let signersArrPtr ← writePdaSigner5 sbuf tagBuf 8 (AccountView.keyPtr multisig) 32 (tagBuf + 8) 5 (tagBuf + 13) 1 (tagBuf + 14) 1
 
   -- Execute all compiled instructions using hoisted stack CPI buffer (40B ix + 32*16B metas + 32*56B infos)
-  execCompiledIxs txPtr txLen off6 numIxsU8.toUInt64 numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem 0 signersArrPtr cpiBuf
+  execCompiledIxs txPtr txLen off6 numIxsU8.toUInt64 numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
 
   -- Mark proposal Executed
   rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted
   rawStoreU64 (propPtr + ProposalAcc.offTs) now
+
+/-- `vault_transaction_accounts_close`
+    Accounts:
+      0. `multisig`
+      1. `proposal` (writable)
+      2. `transaction` (writable `VaultTransaction`)
+      3. `rent_collector` (writable)
+      4. `system_program`
+-/
+@[noinline] def vaultTransactionAccountsClose (a0 : AccountView) (progId : Ptr) : SolanaM Unit := do
+  let multisig := a0
+  let proposal ← AccountView.nextCursor multisig
+  let txAcc ← AccountView.nextCursor proposal
+  let rentCollector ← AccountView.nextCursor txAcc
+  AccountView.requireNonDup multisig
+  AccountView.requireNonDup proposal
+  AccountView.requireWritable proposal
+  AccountView.requireNonDup txAcc
+  AccountView.requireWritable txAcc
+  AccountView.requireNonDup rentCollector
+  AccountView.requireWritable rentCollector
+
+  let _ ← MultisigAcc.validateAndBumpOff multisig progId
+  let msPtr := AccountView.dataPtr multisig
+  let rcTag ← rawLoadU8 (msPtr + MultisigAcc.offRentCollectorTag)
+  SolanaM.require (rcTag == 1) Errors.rentReclamationDisabled
+  let rcEq ← pubkeyEq (AccountView.keyPtr rentCollector) (msPtr + 95)
+  SolanaM.require rcEq Errors.invalidRentCollector
+
+  -- Validate VaultTransaction
+  let txOwned ← pubkeyEq (AccountView.ownerPtr txAcc) progId
+  SolanaM.require txOwned Errors.illegalAccountOwner
+  let txLen ← AccountView.dataLen txAcc
+  SolanaM.require (txLen ≥ VaultTxAcc.offEphemBumps + 4) Err.invalidAccountData
+  let txDisc ← AccountView.readDataU64 txAcc VaultTxAcc.offDisc
+  SolanaM.require (txDisc == Discriminators.accVaultTransaction) Err.invalidAccountData
+  let txPtr := AccountView.dataPtr txAcc
+  let txMsEq ← pubkeyEq (txPtr + VaultTxAcc.offMultisig) (AccountView.keyPtr multisig)
+  SolanaM.require txMsEq Errors.transactionForAnotherMultisig
+  let txIdx ← rawLoadU64 (txPtr + VaultTxAcc.offIndex)
+  let staleIdx ← rawLoadU64 (msPtr + MultisigAcc.offStaleTxIndex)
+  let isStale := txIdx ≤ staleIdx
+
+  let propLen ← AccountView.dataLen proposal
+  if propLen == 0 then
+    SolanaM.require isStale Errors.invalidProposalStatus
+  else
+    let _ ← ProposalAcc.validateAndBumpOff proposal (AccountView.keyPtr multisig) progId
+    let propPtr := AccountView.dataPtr proposal
+    let propIdx ← rawLoadU64 (propPtr + ProposalAcc.offTxIndex)
+    SolanaM.require (propIdx == txIdx) Errors.transactionNotMatchingProposal
+    let st ← rawLoadU8 (propPtr + ProposalAcc.offStatus)
+    let canClose :=
+      if st == ProposalAcc.statusRejected || st == ProposalAcc.statusExecuted || st == ProposalAcc.statusCancelled then
+        true
+      else if st == ProposalAcc.statusDraft || st == ProposalAcc.statusActive then
+        isStale
+      else
+        false -- Approved / Executing VaultTransactions cannot be closed
+    SolanaM.require canClose Errors.invalidProposalStatus
+    closeAccount proposal rentCollector
+
+  closeAccount txAcc rentCollector
 
 end LeanMultisig.Program.VaultIx

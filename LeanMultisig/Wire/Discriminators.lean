@@ -28,5 +28,11 @@ abbrev ixVaultTransactionCreate         : UInt64 := 0xd3dae2d0a84efa30
 abbrev ixVaultTransactionExecute        : UInt64 := 0xab19a49957a108c2
 abbrev ixConfigTransactionAccountsClose : UInt64 := 0xbabb70973554cb50
 abbrev ixVaultTransactionAccountsClose  : UInt64 := 0xa5aa2302b0bb47c4
+abbrev ixMultisigAddMember              : UInt64 := 0x08d6e5b86cd7db01
+abbrev ixMultisigRemoveMember           : UInt64 := 0x48da91b6d2b175d9
+abbrev ixMultisigSetTimeLock            : UInt64 := 0x489bfed44d799a94
+abbrev ixMultisigChangeThreshold        : UInt64 := 0xb53e5ca97e0f2a8d
+abbrev ixMultisigSetConfigAuthority     : UInt64 := 0xe8c1a95c8fc75d8f
+abbrev ixMultisigSetRentCollector       : UInt64 := 0x4a9c46d23941cc30
 
 end LeanMultisig.Wire.Discriminators

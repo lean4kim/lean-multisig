@@ -203,4 +203,15 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
+/-- Close a program-owned account: transfer all lamports to `dest` and zero its 8-byte discriminator. -/
+@[noinline] def closeAccount (acc dest : AccountView) : SolanaM Unit := do
+  let accLamports ← AccountView.lamports acc
+  let destLamports ← AccountView.lamports dest
+  let newDest ← checkedAdd64 destLamports accLamports
+  AccountView.setLamports dest newDest
+  AccountView.setLamports acc 0
+  let dlen ← AccountView.dataLen acc
+  if dlen ≥ 8 then
+    rawStoreU64 (AccountView.dataPtr acc) 0
+
 end LeanMultisig.Program.Helpers

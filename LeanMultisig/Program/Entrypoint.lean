@@ -49,6 +49,30 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if disc == Discriminators.ixVaultTransactionExecute then
     SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
     VaultIx.vaultTransactionExecute input a0 progId
+  else if disc == Discriminators.ixConfigTransactionAccountsClose then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    ConfigIx.configTransactionAccountsClose a0 progId
+  else if disc == Discriminators.ixVaultTransactionAccountsClose then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    VaultIx.vaultTransactionAccountsClose a0 progId
+  else if disc == Discriminators.ixMultisigAddMember then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigAddMember a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigRemoveMember then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigRemoveMember a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigChangeThreshold then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigChangeThreshold a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigSetTimeLock then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigSetTimeLock a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigSetConfigAuthority then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigSetConfigAuthority a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixMultisigSetRentCollector then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ConfigIx.multisigSetRentCollector a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

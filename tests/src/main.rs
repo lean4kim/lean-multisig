@@ -521,5 +521,310 @@ fn main() {
     assert!(rej_err.contains("Custom(6008)"), "expected Custom(6008), got: {rej_err}");
     println!("[PASS] approve on rejected proposal blocked: Custom(6008)");
 
+    // 10. SetRentCollector(Some(collector)) via config tx #4, then close tx1/prop1 & tx2/prop2
+    let collector = Keypair::new();
+    svm.airdrop(&collector.pubkey(), 1_000_000).unwrap();
+    let (tx4, _) = tx_pda(&multisig, 4);
+    let (prop4, _) = proposal_pda(&multisig, 4);
+    let mut ct4 = Vec::new();
+    ct4.extend_from_slice(&disc("global", "config_transaction_create"));
+    ct4.extend_from_slice(&1u32.to_le_bytes());
+    ct4.push(6); // ConfigAction::SetRentCollector
+    ct4.push(1); // Some
+    ct4.extend_from_slice(collector.pubkey().as_ref());
+    ct4.push(0); // memo = None
+    send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(multisig, false),
+                AccountMeta::new(tx4, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(m1.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: ct4,
+        },
+    )
+    .unwrap();
+
+    let mut pc4 = Vec::new();
+    pc4.extend_from_slice(&disc("global", "proposal_create"));
+    pc4.extend_from_slice(&4u64.to_le_bytes());
+    pc4.push(0);
+    send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop4, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(m1.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: pc4,
+        },
+    )
+    .unwrap();
+
+    for voter in [&m1, &m2, &m3] {
+        let mut pa = Vec::new();
+        pa.extend_from_slice(&disc("global", "proposal_approve"));
+        pa.push(0);
+        send_ix(
+            &mut svm,
+            voter,
+            &[voter],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig, false),
+                    AccountMeta::new(voter.pubkey(), true),
+                    AccountMeta::new(prop4, false),
+                ],
+                data: pa,
+            },
+        )
+        .unwrap();
+    }
+
+    send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(multisig, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(prop4, false),
+                AccountMeta::new_readonly(tx4, false),
+            ],
+            data: disc("global", "config_transaction_execute").to_vec(),
+        },
+    )
+    .expect("SetRentCollector config_transaction_execute failed");
+    println!("[PASS] SetRentCollector(Some(collector)) executed");
+
+    // Close executed VaultTransaction (tx1 + prop1) -> rent goes to collector
+    let pre_col = svm.get_account(&collector.pubkey()).unwrap().lamports;
+    let cu = send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop1, false),
+                AccountMeta::new(tx1, false),
+                AccountMeta::new(collector.pubkey(), false),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: disc("global", "vault_transaction_accounts_close").to_vec(),
+        },
+    )
+    .expect("vault_transaction_accounts_close failed");
+    let mid_col = svm.get_account(&collector.pubkey()).unwrap().lamports;
+    assert!(mid_col > pre_col, "rent must be reclaimed to collector");
+    println!("[PASS] vault_transaction_accounts_close reclaimed {} lamports ({cu} CUs)", mid_col - pre_col);
+
+    // Close executed ConfigTransaction (tx2 + prop2) -> rent goes to collector
+    let cu = send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop2, false),
+                AccountMeta::new(tx2, false),
+                AccountMeta::new(collector.pubkey(), false),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: disc("global", "config_transaction_accounts_close").to_vec(),
+        },
+    )
+    .expect("config_transaction_accounts_close failed");
+    let post_col = svm.get_account(&collector.pubkey()).unwrap().lamports;
+    assert!(post_col > mid_col, "rent must be reclaimed to collector");
+    println!("[PASS] config_transaction_accounts_close reclaimed {} lamports ({cu} CUs)", post_col - mid_col);
+
+    // 11. ProtectedAccount check: VaultTransaction trying to pass Proposal as writable in CPI must fail (6029)
+    let (tx5, _) = tx_pda(&multisig, 5);
+    let (prop5, _) = proposal_pda(&multisig, 5);
+    let mut prot_msg = Vec::new();
+    prot_msg.push(1); // num_signers = 1 (vault0)
+    prot_msg.push(1); // num_writable_signers = 1
+    prot_msg.push(0);
+    prot_msg.push(1); // num_writable_unsigned = 1 (prop5!)
+    prot_msg.push(3); // account_keys.len = 3
+    prot_msg.extend_from_slice(vault0.as_ref());
+    prot_msg.extend_from_slice(prop5.as_ref());
+    prot_msg.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref());
+    prot_msg.push(1);
+    prot_msg.push(2);
+    prot_msg.push(2);
+    prot_msg.push(0);
+    prot_msg.push(1);
+    prot_msg.extend_from_slice(&(sys_transfer_data.len() as u16).to_le_bytes());
+    prot_msg.extend_from_slice(&sys_transfer_data);
+
+    let mut vt5 = Vec::new();
+    vt5.extend_from_slice(&disc("global", "vault_transaction_create"));
+    vt5.push(0);
+    vt5.push(0);
+    vt5.extend_from_slice(&(prot_msg.len() as u32).to_le_bytes());
+    vt5.extend_from_slice(&prot_msg);
+    vt5.push(0);
+    send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(multisig, false),
+                AccountMeta::new(tx5, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(m1.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: vt5,
+        },
+    )
+    .unwrap();
+
+    let mut pc5 = Vec::new();
+    pc5.extend_from_slice(&disc("global", "proposal_create"));
+    pc5.extend_from_slice(&5u64.to_le_bytes());
+    pc5.push(0);
+    send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop5, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(m1.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: pc5,
+        },
+    )
+    .unwrap();
+
+    for voter in [&m1, &m2, &m3] {
+        let mut pa = Vec::new();
+        pa.extend_from_slice(&disc("global", "proposal_approve"));
+        pa.push(0);
+        send_ix(
+            &mut svm,
+            voter,
+            &[voter],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig, false),
+                    AccountMeta::new(voter.pubkey(), true),
+                    AccountMeta::new(prop5, false),
+                ],
+                data: pa,
+            },
+        )
+        .unwrap();
+    }
+
+    let prot_err = send_ix(
+        &mut svm,
+        &m1,
+        &[&m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop5, false),
+                AccountMeta::new_readonly(tx5, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(vault0, false),
+                AccountMeta::new(prop5, false),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: disc("global", "vault_transaction_execute").to_vec(),
+        },
+    )
+    .expect_err("ProtectedAccount must fail");
+    assert!(prot_err.contains("Custom(6029)"), "expected Custom(6029), got: {prot_err}");
+    println!("[PASS] ProtectedAccount rejected writable proposal CPI: Custom(6029)");
+
+    // 12. Controlled multisig: create with config_authority -> multisig_change_threshold(1)
+    let ctrl_key = Keypair::new();
+    let ctrl_auth = Keypair::new();
+    svm.airdrop(&ctrl_auth.pubkey(), 1_000_000_000).unwrap();
+    let (ctrl_ms, _) = multisig_pda(&ctrl_key.pubkey());
+    let mut ctrl_create = Vec::new();
+    ctrl_create.extend_from_slice(&disc("global", "multisig_create_v2"));
+    ctrl_create.push(1); // Some(config_authority)
+    ctrl_create.extend_from_slice(ctrl_auth.pubkey().as_ref());
+    ctrl_create.extend_from_slice(&2u16.to_le_bytes());
+    ctrl_create.extend_from_slice(&2u32.to_le_bytes());
+    for m in [&m1, &m2] {
+        ctrl_create.extend_from_slice(m.pubkey().as_ref());
+        ctrl_create.push(7);
+    }
+    ctrl_create.extend_from_slice(&0u32.to_le_bytes());
+    ctrl_create.push(0);
+    ctrl_create.push(0);
+    send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &ctrl_key],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(program_config, false),
+                AccountMeta::new(treasury.pubkey(), false),
+                AccountMeta::new(ctrl_ms, false),
+                AccountMeta::new_readonly(ctrl_key.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: ctrl_create,
+        },
+    )
+    .unwrap();
+
+    let mut mct = Vec::new();
+    mct.extend_from_slice(&disc("global", "multisig_change_threshold"));
+    mct.extend_from_slice(&1u16.to_le_bytes());
+    mct.push(0);
+    let cu = send_ix(
+        &mut svm,
+        &ctrl_auth,
+        &[&ctrl_auth],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(ctrl_ms, false),
+                AccountMeta::new_readonly(ctrl_auth.pubkey(), true),
+            ],
+            data: mct,
+        },
+    )
+    .expect("multisig_change_threshold failed");
+    let ctrl_acc = svm.get_account(&ctrl_ms).unwrap();
+    assert_eq!(u16::from_le_bytes(ctrl_acc.data[72..74].try_into().unwrap()), 1);
+    println!("[PASS] controlled multisig_change_threshold(1) ({cu} CUs)");
+
     println!("\nAll Squads v4 drop-in LiteSVM compatibility tests PASSED!");
 }
