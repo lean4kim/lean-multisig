@@ -11,6 +11,7 @@ import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.ProgramConfigIx
 import LeanMultisig.Program.BatchIx
 import LeanMultisig.Program.SpendingLimitIx
+import LeanMultisig.Program.TransactionBufferIx
 
 open LeanSVM
 open LeanMultisig.Wire
@@ -112,6 +113,18 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if disc == Discriminators.ixSpendingLimitUse then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     SpendingLimitIx.spendingLimitUse input a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixTransactionBufferCreate then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    TransactionBufferIx.transactionBufferCreate a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixTransactionBufferExtend then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    TransactionBufferIx.transactionBufferExtend a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixTransactionBufferClose then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    TransactionBufferIx.transactionBufferClose a0 progId
+  else if disc == Discriminators.ixVaultTxCreateFromBuffer then
+    SolanaM.require (numAccs ≥ 7) Err.notEnoughAccountKeys
+    TransactionBufferIx.vaultTransactionCreateFromBuffer a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

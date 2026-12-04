@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -967,6 +968,176 @@ async function main() {
   );
   assert.equal(svm.getAccount(addr(slPda)).exists, false);
   console.log("[PASS] @sqds/multisig SpendingLimit (add, use, exceeded, Day reset, remove)");
+
+  // 8. TransactionBuffer lifecycle via @sqds/multisig (create -> extend -> createFromBuffer -> execute, and close)
+  const bufDest = Keypair.generate().publicKey;
+  const bufMsgBytes = Buffer.from(
+    multisig.utils.transactionMessageToMultisigTransactionMessageBytes({
+      message: new TransactionMessage({
+        payerKey: vaultPda,
+        recentBlockhash: svm.latestBlockhash() as string,
+        instructions: [
+          SystemProgram.transfer({
+            fromPubkey: vaultPda,
+            toPubkey: bufDest,
+            lamports: 250_000_000,
+          }),
+        ],
+      }),
+      vaultPda,
+    })
+  );
+  const bufHash = Array.from(createHash("sha256").update(bufMsgBytes).digest());
+  const half = Math.floor(bufMsgBytes.length / 2);
+  const [txBufPda] = PublicKey.findProgramAddressSync(
+    [
+      Buffer.from("multisig"),
+      multisigPda.toBuffer(),
+      Buffer.from("transaction_buffer"),
+      alice.publicKey.toBuffer(),
+      Buffer.from([1]),
+    ],
+    multisig.PROGRAM_ID
+  );
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.generated.createTransactionBufferCreateInstruction(
+        {
+          multisig: multisigPda,
+          transactionBuffer: txBufPda,
+          creator: alice.publicKey,
+          rentPayer: alice.publicKey,
+        },
+        {
+          args: {
+            bufferIndex: 1,
+            vaultIndex: 0,
+            finalBufferHash: bufHash,
+            finalBufferSize: bufMsgBytes.length,
+            buffer: bufMsgBytes.subarray(0, half),
+          },
+        }
+      ),
+      multisig.generated.createTransactionBufferExtendInstruction(
+        {
+          multisig: multisigPda,
+          transactionBuffer: txBufPda,
+          creator: alice.publicKey,
+        },
+        {
+          args: {
+            buffer: bufMsgBytes.subarray(half),
+          },
+        }
+      ),
+    ],
+    "transactionBufferCreate + extend"
+  );
+
+  const txIndex6 = 6n;
+  const [tx6Pda] = multisig.getTransactionPda({
+    multisigPda,
+    index: txIndex6,
+  });
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.generated.createVaultTransactionCreateFromBufferInstruction(
+        {
+          vaultTransactionCreateItemMultisig: multisigPda,
+          vaultTransactionCreateItemTransaction: tx6Pda,
+          vaultTransactionCreateItemCreator: alice.publicKey,
+          vaultTransactionCreateItemRentPayer: alice.publicKey,
+          vaultTransactionCreateItemSystemProgram: SystemProgram.programId,
+          transactionBuffer: txBufPda,
+          creator: alice.publicKey,
+        },
+        {
+          args: {
+            vaultIndex: 0,
+            ephemeralSigners: 0,
+            transactionMessage: Buffer.alloc(6),
+            memo: null,
+          },
+        }
+      ),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex6,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex6,
+      }),
+    ],
+    "vaultTransactionCreateFromBuffer + approve"
+  );
+  assert.equal(svm.getAccount(addr(txBufPda)).exists, false, "buffer closed");
+
+  const clkBuf = svm.getClock();
+  clkBuf.unixTimestamp += 6n;
+  svm.setClock(clkBuf);
+  const { instruction: execBufIx } =
+    await multisig.instructions.vaultTransactionExecute({
+      connection,
+      multisigPda,
+      transactionIndex: txIndex6,
+      member: alice.publicKey,
+    });
+  sendIx(svm, alice, [], [execBufIx], "execute tx from buffer");
+  assert.equal(svm.getBalance(addr(bufDest)), 250_000_000n);
+
+  // Also test transactionBufferClose directly
+  const [txBuf2Pda] = PublicKey.findProgramAddressSync(
+    [
+      Buffer.from("multisig"),
+      multisigPda.toBuffer(),
+      Buffer.from("transaction_buffer"),
+      alice.publicKey.toBuffer(),
+      Buffer.from([2]),
+    ],
+    multisig.PROGRAM_ID
+  );
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.generated.createTransactionBufferCreateInstruction(
+        {
+          multisig: multisigPda,
+          transactionBuffer: txBuf2Pda,
+          creator: alice.publicKey,
+          rentPayer: alice.publicKey,
+        },
+        {
+          args: {
+            bufferIndex: 2,
+            vaultIndex: 0,
+            finalBufferHash: bufHash,
+            finalBufferSize: bufMsgBytes.length,
+            buffer: bufMsgBytes.subarray(0, half),
+          },
+        }
+      ),
+      multisig.generated.createTransactionBufferCloseInstruction({
+        multisig: multisigPda,
+        transactionBuffer: txBuf2Pda,
+        creator: alice.publicKey,
+      }),
+    ],
+    "transactionBufferClose"
+  );
+  assert.equal(svm.getAccount(addr(txBuf2Pda)).exists, false);
+  console.log("[PASS] @sqds/multisig TransactionBuffer (create, extend, createFromBuffer, execute, close)");
 
   console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
 }

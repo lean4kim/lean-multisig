@@ -15,6 +15,7 @@ abbrev accProgramConfig          : UInt64 := 0x3f8c9590e75ad2c4
 abbrev accBatch                  : UInt64 := 0x2c8958162c46c29c
 abbrev accVaultBatchTransaction  : UInt64 := 0x07fc130c242e79c4
 abbrev accSpendingLimit          : UInt64 := 0x98dec3daa01bc90a
+abbrev accTransactionBuffer      : UInt64 := 0x606ee15ddb23245a
 
 /-! ### Instruction Discriminators (`global:<ix_name>`) -/
 
@@ -49,5 +50,9 @@ abbrev ixVaultBatchTxAccountClose       : UInt64 := 0xf76144816a131286
 abbrev ixMultisigAddSpendingLimit       : UInt64 := 0x7359c5562a9ff20b
 abbrev ixMultisigRemoveSpendingLimit    : UInt64 := 0x71b2047b6f88c6e4
 abbrev ixSpendingLimitUse               : UInt64 := 0x869b14c17f823910
+abbrev ixTransactionBufferCreate        : UInt64 := 0x591d3f256c71c9f5
+abbrev ixTransactionBufferExtend        : UInt64 := 0x92f5ee0538439de6
+abbrev ixTransactionBufferClose         : UInt64 := 0x66b21888e4d0b611
+abbrev ixVaultTxCreateFromBuffer        : UInt64 := 0xe730f657449536de
 
 end LeanMultisig.Wire.Discriminators
