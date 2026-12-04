@@ -131,22 +131,56 @@ async function main() {
   }
 
   const [programConfigPda] = multisig.getProgramConfigPda({});
-  // Seed ProgramConfig account owned by multisig.PROGRAM_ID for multisigCreateV2
-  const programConfigData = Buffer.alloc(104);
-  Buffer.from([196, 210, 90, 231, 144, 149, 140, 63]).copy(
-    programConfigData,
-    0
+  // 0. Initialize & configure ProgramConfig via @sqds/multisig
+  sendIx(
+    svm,
+    creator,
+    [],
+    [
+      multisig.generated.createProgramConfigInitInstruction(
+        {
+          programConfig: programConfigPda,
+          initializer: creator.publicKey,
+        },
+        {
+          args: {
+            authority: creator.publicKey,
+            multisigCreationFee: 0,
+            treasury: treasury.publicKey,
+          },
+        }
+      ),
+      multisig.generated.createProgramConfigSetMultisigCreationFeeInstruction(
+        {
+          programConfig: programConfigPda,
+          authority: creator.publicKey,
+        },
+        {
+          args: { newMultisigCreationFee: 0 },
+        }
+      ),
+      multisig.generated.createProgramConfigSetTreasuryInstruction(
+        {
+          programConfig: programConfigPda,
+          authority: creator.publicKey,
+        },
+        {
+          args: { newTreasury: treasury.publicKey },
+        }
+      ),
+    ],
+    "programConfigInit + setters"
   );
-  creator.publicKey.toBuffer().copy(programConfigData, 8);
-  treasury.publicKey.toBuffer().copy(programConfigData, 48);
-  svm.setAccount({
-    address: addr(programConfigPda),
-    lamports: 1_000_000_000n as never,
-    data: new Uint8Array(programConfigData),
-    executable: false,
-    programAddress: addr(multisig.PROGRAM_ID),
-    space: BigInt(programConfigData.length),
-  });
+  const pcAcc = await multisig.accounts.ProgramConfig.fromAccountAddress(
+    connection,
+    programConfigPda
+  );
+  assert.equal(
+    pcAcc.authority.toBase58(),
+    creator.publicKey.toBase58(),
+    "programConfig authority"
+  );
+  console.log("[PASS] @sqds/multisig programConfigInit + setters + ProgramConfig.fromAccountAddress");
 
   const [multisigPda] = multisig.getMultisigPda({
     createKey: createKey.publicKey,

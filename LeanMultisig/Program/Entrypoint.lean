@@ -8,6 +8,7 @@ import LeanMultisig.Wire.Errors
 import LeanMultisig.Program.ConfigIx
 import LeanMultisig.Program.ProposalIx
 import LeanMultisig.Program.VaultIx
+import LeanMultisig.Program.ProgramConfigIx
 
 open LeanSVM
 open LeanMultisig.Wire
@@ -73,6 +74,18 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if disc == Discriminators.ixMultisigSetRentCollector then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
     ConfigIx.multisigSetRentCollector a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProgramConfigInit then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    ProgramConfigIx.programConfigInit a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProgramConfigSetAuthority then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ProgramConfigIx.programConfigSetAuthority a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProgramConfigSetCreationFee then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ProgramConfigIx.programConfigSetCreationFee a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProgramConfigSetTreasury then
+    SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
+    ProgramConfigIx.programConfigSetTreasury a0 progId ix.ptr ix.len
   else
     SolanaM.fail Err.invalidInstructionData
 

@@ -6,6 +6,12 @@ build/lean_multisig.so: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml le
 	$(LAKE) exe lean-svm build LeanMultisig.Program.Entrypoint LeanMultisig.Program.entrypoint -o build/lean_multisig.so
 	shasum -a 256 build/lean_multisig.so
 
+core: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml lean-toolchain
+	$(LAKE) build
+	mkdir -p build
+	$(LAKE) exe lean-svm build LeanMultisig.Program.CoreEntrypoint LeanMultisig.Program.Core.entrypoint -o build/lean_multisig_core.so
+	shasum -a 256 build/lean_multisig_core.so
+
 spec:
 	$(LAKE) build LeanMultisig
 

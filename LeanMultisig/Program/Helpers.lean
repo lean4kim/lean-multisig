@@ -117,6 +117,28 @@ decreasing_by
   let rc2 ← sysInvokeSignedC buf2 infos2 1 signersArrPtr 1
   SolanaM.require (rc2 == 0) rc2
 
+/-- Check if 32 bytes at `p` are all zero. -/
+@[inline] def isZero32 (p : Ptr) : SolanaM Bool := do
+  let w0 ← rawLoadU64 p
+  let w1 ← rawLoadU64 (p + 8)
+  let w2 ← rawLoadU64 (p + 16)
+  let w3 ← rawLoadU64 (p + 24)
+  return (w0 ||| w1 ||| w2 ||| w3) == 0
+
+/-- Build a 1-signer `SolSignerSeeds` array for 3 seeds `(s0, s1, bump)` in `sbuf` (64 bytes). -/
+@[inline] def writePdaSigner3
+    (sbuf p0 : Ptr) (l0 : UInt64) (p1 : Ptr) (l1 : UInt64) (p2 : Ptr) (l2 : UInt64) : SolanaM Ptr := do
+  rawStoreU64 sbuf        p0
+  rawStoreU64 (sbuf + 8)  l0
+  rawStoreU64 (sbuf + 16) p1
+  rawStoreU64 (sbuf + 24) l1
+  rawStoreU64 (sbuf + 32) p2
+  rawStoreU64 (sbuf + 40) l2
+  let arr := sbuf + 48
+  rawStoreU64 arr sbuf
+  rawStoreU64 (arr + 8) 3
+  return arr
+
 /-- Build a 1-signer `SolSignerSeeds` array for 4 seeds `(s0, s1, s2, bump)` in `sbuf` (80 bytes). -/
 @[inline] def writePdaSigner4
     (sbuf p0 : Ptr) (l0 : UInt64) (p1 : Ptr) (l1 : UInt64)
