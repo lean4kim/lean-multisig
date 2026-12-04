@@ -662,6 +662,176 @@ async function main() {
   );
   console.log("[PASS] @sqds/multisig Ephemeral Signer + Address Lookup Table (LUT) VaultTransaction");
 
+  // 6. Batch lifecycle via @sqds/multisig: batchCreate -> draft proposal -> batchAddTransaction x2 -> activate -> approve -> execute x2 -> close
+  const batchIdx = 5n;
+  const [batchPda] = multisig.getTransactionPda({
+    multisigPda,
+    index: batchIdx,
+  });
+  const [batchPropPda] = multisig.getProposalPda({
+    multisigPda,
+    transactionIndex: batchIdx,
+  });
+  const [btx1Pda] = multisig.getBatchTransactionPda({
+    multisigPda,
+    batchIndex: batchIdx,
+    transactionIndex: 1,
+  });
+  const [btx2Pda] = multisig.getBatchTransactionPda({
+    multisigPda,
+    batchIndex: batchIdx,
+    transactionIndex: 2,
+  });
+  const batchRecip1 = Keypair.generate().publicKey;
+  const batchRecip2 = Keypair.generate().publicKey;
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.batchCreate({
+        multisigPda,
+        batchIndex: batchIdx,
+        creator: alice.publicKey,
+        vaultIndex: 0,
+      }),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: batchIdx,
+        isDraft: true,
+      }),
+      multisig.instructions.batchAddTransaction({
+        multisigPda,
+        batchIndex: batchIdx,
+        vaultIndex: 0,
+        transactionIndex: 1,
+        member: alice.publicKey,
+        ephemeralSigners: 0,
+        transactionMessage: new TransactionMessage({
+          payerKey: vaultPda,
+          recentBlockhash: svm.latestBlockhash() as string,
+          instructions: [
+            SystemProgram.transfer({
+              fromPubkey: vaultPda,
+              toPubkey: batchRecip1,
+              lamports: 100_000_000,
+            }),
+          ],
+        }),
+      }),
+      multisig.instructions.batchAddTransaction({
+        multisigPda,
+        batchIndex: batchIdx,
+        vaultIndex: 0,
+        transactionIndex: 2,
+        member: alice.publicKey,
+        ephemeralSigners: 0,
+        transactionMessage: new TransactionMessage({
+          payerKey: vaultPda,
+          recentBlockhash: svm.latestBlockhash() as string,
+          instructions: [
+            SystemProgram.transfer({
+              fromPubkey: vaultPda,
+              toPubkey: batchRecip2,
+              lamports: 200_000_000,
+            }),
+          ],
+        }),
+      }),
+    ],
+    "batchCreate + add x2"
+  );
+
+  const batchAcc = await multisig.accounts.Batch.fromAccountAddress(
+    connection,
+    batchPda
+  );
+  assert.equal(batchAcc.size, 2, "batch.size == 2");
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalActivate({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: batchIdx,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: batchIdx,
+      }),
+    ],
+    "activate + approve batch(5)"
+  );
+
+  const clk2 = svm.getClock();
+  clk2.unixTimestamp += 6n;
+  svm.setClock(clk2);
+
+  const { instruction: execBatch1 } =
+    await multisig.instructions.batchExecuteTransaction({
+      connection,
+      multisigPda,
+      batchIndex: batchIdx,
+      transactionIndex: 1,
+      member: alice.publicKey,
+    });
+  sendIx(svm, alice, [], [execBatch1], "batchExecuteTransaction(1)");
+
+  const { instruction: execBatch2 } =
+    await multisig.instructions.batchExecuteTransaction({
+      connection,
+      multisigPda,
+      batchIndex: batchIdx,
+      transactionIndex: 2,
+      member: alice.publicKey,
+    });
+  sendIx(svm, alice, [], [execBatch2], "batchExecuteTransaction(2)");
+
+  assert.equal(svm.getBalance(addr(batchRecip1)), 100_000_000n);
+  assert.equal(svm.getBalance(addr(batchRecip2)), 200_000_000n);
+  const batchPropAfter = await Proposal.fromAccountAddress(
+    connection,
+    batchPropPda
+  );
+  assert.equal(batchPropAfter.status.__kind, "Executed");
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.vaultBatchTransactionAccountClose({
+        multisigPda,
+        batchIndex: batchIdx,
+        transactionIndex: 2,
+        rentCollector: alice.publicKey,
+      }),
+      multisig.instructions.vaultBatchTransactionAccountClose({
+        multisigPda,
+        batchIndex: batchIdx,
+        transactionIndex: 1,
+        rentCollector: alice.publicKey,
+      }),
+      multisig.instructions.batchAccountsClose({
+        multisigPda,
+        batchIndex: batchIdx,
+        rentCollector: alice.publicKey,
+      }),
+    ],
+    "close batch accounts"
+  );
+  assert.equal(svm.getAccount(addr(btx1Pda)).exists, false);
+  assert.equal(svm.getAccount(addr(btx2Pda)).exists, false);
+  assert.equal(svm.getAccount(addr(batchPda)).exists, false);
+  assert.equal(svm.getAccount(addr(batchPropPda)).exists, false);
+  console.log("[PASS] @sqds/multisig Batch full lifecycle (create, add x2, exec x2, close)");
+
   console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
 }
 

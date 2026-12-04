@@ -9,6 +9,7 @@ import LeanMultisig.Program.ConfigIx
 import LeanMultisig.Program.ProposalIx
 import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.ProgramConfigIx
+import LeanMultisig.Program.BatchIx
 
 open LeanSVM
 open LeanMultisig.Wire
@@ -86,6 +87,21 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   else if disc == Discriminators.ixProgramConfigSetTreasury then
     SolanaM.require (numAccs ≥ 2) Err.notEnoughAccountKeys
     ProgramConfigIx.programConfigSetTreasury a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixBatchCreate then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    BatchIx.batchCreate a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixBatchAddTransaction then
+    SolanaM.require (numAccs ≥ 7) Err.notEnoughAccountKeys
+    BatchIx.batchAddTransaction a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixBatchExecuteTransaction then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    BatchIx.batchExecuteTransaction input a0 progId
+  else if disc == Discriminators.ixVaultBatchTxAccountClose then
+    SolanaM.require (numAccs ≥ 6) Err.notEnoughAccountKeys
+    BatchIx.vaultBatchTransactionAccountClose a0 progId
+  else if disc == Discriminators.ixBatchAccountsClose then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    BatchIx.batchAccountsClose a0 progId
   else
     SolanaM.fail Err.invalidInstructionData
 

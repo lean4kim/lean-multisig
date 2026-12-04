@@ -41,7 +41,7 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
+@[noinline] def findTxBump (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 200
   rawStoreU64 buf Seeds.tagMultisig
   rawStoreU64 (buf + 8)  Seeds.tagTx0
@@ -80,7 +80,7 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def findVaultBump (multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
+@[noinline] def findVaultBump (multisigKeyPtr progIdPtr : Ptr) (vaultIndex : UInt8) : SolanaM UInt8 := do
   let vbuf ← stackAlloc 184
   rawStoreU64 vbuf Seeds.tagMultisig
   rawStoreU32 (vbuf + 8) Seeds.tagVault0
@@ -98,7 +98,7 @@ decreasing_by
   let (vaultBump, _) ← findVaultBumpLoop multisigKeyPtr progIdPtr vbuf 255
   return vaultBump
 
-@[noinline] private def initVaultTxPda
+@[noinline] def initVaultTxPda
     (sysProg rentPayer txAcc multisig : AccountView)
     (progId : Ptr) (newTxIdx space : UInt64) (txBump : UInt8) : SolanaM Unit := do
   let sbuf ← stackAlloc 96
@@ -171,7 +171,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def measureVaultTxMsg (msgPtr msgLen : UInt64) : SolanaM UInt64 := do
+@[noinline] def measureVaultTxMsg (msgPtr msgLen : UInt64) : SolanaM UInt64 := do
   SolanaM.require (3 ≤ msgLen) Errors.invalidTransactionMessage
   let (nKeys, o1) ← Borsh.readU8 msgPtr msgLen 3
   let o2 := o1 + nKeys.toUInt64 * 32
@@ -234,7 +234,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def writeVaultTxMsg (dstPtr msgPtr : Ptr) : SolanaM Unit := do
+@[noinline] def writeVaultTxMsg (dstPtr msgPtr : Ptr) : SolanaM Unit := do
   let b0 ← rawLoadU8 msgPtr
   let b1 ← rawLoadU8 (msgPtr + 1)
   let b2 ← rawLoadU8 (msgPtr + 2)
@@ -302,7 +302,7 @@ decreasing_by
     rw [UInt8.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
-@[noinline] private def deriveEphemBumps (txKeyPtr progIdPtr dstPtr : Ptr) (count : UInt8) : SolanaM Unit := do
+@[noinline] def deriveEphemBumps (txKeyPtr progIdPtr dstPtr : Ptr) (count : UInt8) : SolanaM Unit := do
   if count == 0 then return ()
   let buf ← stackAlloc 192
   rawStoreU64 buf Seeds.tagMultisig
@@ -377,7 +377,7 @@ decreasing_by
 
 /-- Collect all `totalAccs` `AccountView`s into `allAccsPtr`, resolving duplicate stubs (`dup != 0xFF`)
     to the canonical `AccountView` at `allAccs[dup]`. -/
-@[noinline] private def collectAllAccs (cursor : Ptr) (idx count : UInt64) (allAccsPtr : Ptr) : SolanaM Unit := do
+@[noinline] def collectAllAccs (cursor : Ptr) (idx count : UInt64) (allAccsPtr : Ptr) : SolanaM Unit := do
   if h : idx < count then
     let dup ← rawLoadU8 cursor
     let resolved ←
@@ -447,7 +447,7 @@ decreasing_by
   omega
 
 /-- Execute all compiled instructions in `VaultTransactionMessage` sequentially using caller-allocated `cpiBuf`. -/
-@[noinline] private def execCompiledIxs
+@[noinline] def execCompiledIxs
     (txPtr txLen : Ptr) (off rem numKeys totalWritableLookups : UInt64)
     (numSigners numWritableSigned numWritableUnsigned : UInt8)
     (msgAccsPtr : Ptr) (numMsgAccs numSignersArr : UInt64)
@@ -489,7 +489,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-private def skipCompiledIxs (txPtr txLen off rem : UInt64) : SolanaM UInt64 := do
+def skipCompiledIxs (txPtr txLen off rem : UInt64) : SolanaM UInt64 := do
   if h : rem == 0 then return off
   else
     let (_, off1) ← Borsh.readU8 txPtr txLen off
@@ -540,7 +540,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-private def countLookupsLoop (txPtr txLen off rem wSum rSum : UInt64) : SolanaM (UInt64 × UInt64) := do
+def countLookupsLoop (txPtr txLen off rem wSum rSum : UInt64) : SolanaM (UInt64 × UInt64) := do
   if h : rem == 0 then return (wSum, rSum)
   else
     let o1 := off + 32
@@ -562,7 +562,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-private def verifyLookupsLoop
+def verifyLookupsLoop
     (txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur : UInt64) : SolanaM Unit := do
   if h : idx < numLookups then
     let lutAcc ← rawLoadU64 (lutAccsPtr + idx * 8)
@@ -590,10 +590,69 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
-@[noinline] private def writeEphemSignersLoop
-    (txPtr txKeyPtr sbuf tagBuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
+private def matchAnyRemAcc (outPtr remAccsPtr : Ptr) (i numRem : UInt64) : SolanaM Bool := do
+  if h : i < numRem then
+    let acc ← rawLoadU64 (remAccsPtr + i * 8)
+    let eq ← pubkeyEq outPtr (AccountView.keyPtr acc)
+    if eq then return true
+    matchAnyRemAcc outPtr remAccsPtr (i + 1) numRem
+  else
+    return false
+termination_by numRem.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < numRem.toNat := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hsz : numRem.toNat < UInt64.size := numRem.toBitVec.isLt
+  have hszVal : UInt64.size = 18446744073709551616 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+@[noinline] private def findEphemBumpInRemLoop
+    (msgAccsPtr numMsgAccs : UInt64) (buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
+  rawStoreU8 (buf + 25) b
+  let outPtr := buf + 48
+  let slices := buf + 80
+  let rc ← sha256 slices 7 outPtr
+  if rc == 0 then
+    let matched ← matchAnyRemAcc outPtr msgAccsPtr 0 numMsgAccs
+    if matched then return b
+  if h : b == 0 then SolanaM.fail Err.invalidSeeds
+  else findEphemBumpInRemLoop msgAccsPtr numMsgAccs buf (b - 1)
+termination_by b.toNat
+decreasing_by
+  have hne : b ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt8).toNat = 1 := rfl
+  have hpos : 0 < b.toNat := by
+    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (b - 1).toNat < b.toNat
+  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+@[noinline] private def findEphemBumpForRem
+    (txKeyPtr progIdPtr msgAccsPtr : Ptr) (numMsgAccs : UInt64) (ephemIdx startBump : UInt8) : SolanaM UInt8 := do
+  let ebuf ← stackAlloc 192
+  rawStoreU64 ebuf Seeds.tagMultisig
+  rawStoreU64 (ebuf + 8) tagEphem0
+  rawStoreU64 (ebuf + 16) tagEphem1
+  rawStoreU8  (ebuf + 24) ephemIdx
+  Seeds.writePdaMarker (ebuf + 26)
+  let slices := ebuf + 80
+  Seeds.writeShaSlice slices 0 ebuf 8
+  Seeds.writeShaSlice slices 1 txKeyPtr 32
+  Seeds.writeShaSlice slices 2 (ebuf + 8) 16
+  Seeds.writeShaSlice slices 3 (ebuf + 24) 1
+  Seeds.writeShaSlice slices 4 (ebuf + 25) 1
+  Seeds.writeShaSlice slices 5 progIdPtr 32
+  Seeds.writeShaSlice slices 6 (ebuf + 26) 21
+  findEphemBumpInRemLoop msgAccsPtr numMsgAccs ebuf startBump
+
+@[noinline] def writeEphemSignersLoop
+    (ephemBumpsPtr txKeyPtr progIdPtr msgAccsPtr : Ptr) (numMsgAccs : UInt64) (sbuf tagBuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
   if h : idx < count then
-    let bump ← rawLoadU8 (txPtr + VaultTxAcc.offEphemBumps + idx)
+    let storedBump ← rawLoadU8 (ephemBumpsPtr + idx)
+    let bump ← findEphemBumpForRem txKeyPtr progIdPtr msgAccsPtr numMsgAccs idx.toUInt8 storedBump
     let t := tagBuf + 16 + idx * 2
     rawStoreU8 t idx.toUInt8
     rawStoreU8 (t + 1) bump
@@ -611,7 +670,7 @@ decreasing_by
     let arrEntry := sbuf + 400 + (1 + idx) * 16
     rawStoreU64 arrEntry s
     rawStoreU64 (arrEntry + 8) 5
-    writeEphemSignersLoop txPtr txKeyPtr sbuf tagBuf (idx + 1) count
+    writeEphemSignersLoop ephemBumpsPtr txKeyPtr progIdPtr msgAccsPtr numMsgAccs sbuf tagBuf (idx + 1) count
   else
     return ()
 termination_by count.toNat - idx.toNat
@@ -621,24 +680,6 @@ decreasing_by
   have hsz : count.toNat < UInt64.size := count.toBitVec.isLt
   have hszVal : UInt64.size = 18446744073709551616 := rfl
   have hadd : (idx + 1).toNat = idx.toNat + 1 := by
-    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
-  omega
-
-private def matchAnyRemAcc (outPtr remAccsPtr : Ptr) (i numRem : UInt64) : SolanaM Bool := do
-  if h : i < numRem then
-    let acc ← rawLoadU64 (remAccsPtr + i * 8)
-    let eq ← pubkeyEq outPtr (AccountView.keyPtr acc)
-    if eq then return true
-    matchAnyRemAcc outPtr remAccsPtr (i + 1) numRem
-  else
-    return false
-termination_by numRem.toNat - i.toNat
-decreasing_by
-  have hlt : i.toNat < numRem.toNat := UInt64.lt_iff_toNat_lt.mp h
-  have h1 : (1 : UInt64).toNat = 1 := rfl
-  have hsz : numRem.toNat < UInt64.size := numRem.toBitVec.isLt
-  have hszVal : UInt64.size = 18446744073709551616 := rfl
-  have hadd : (i + 1).toNat = i.toNat + 1 := by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
@@ -664,7 +705,7 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def findVaultBumpForRem
+@[noinline] def findVaultBumpForRem
     (multisigKeyPtr progIdPtr remAccsPtr : Ptr) (numRem : UInt64) (vaultIndex startBump : UInt8) : SolanaM UInt8 := do
   let vbuf ← stackAlloc 184
   rawStoreU64 vbuf Seeds.tagMultisig
@@ -792,7 +833,7 @@ decreasing_by
   if ephemLen > 0 then
     rawStoreU64 (tagBuf + 24) tagEphem0
     rawStoreU64 (tagBuf + 32) tagEphem1
-    writeEphemSignersLoop txPtr (AccountView.keyPtr txAcc) sbuf tagBuf 0 ephemLen.toUInt64
+    writeEphemSignersLoop (txPtr + VaultTxAcc.offEphemBumps) (AccountView.keyPtr txAcc) progId msgAccsPtr numMsgAccs sbuf tagBuf 0 ephemLen.toUInt64
 
   -- Execute all compiled instructions using hoisted stack CPI buffer (40B ix + 32*16B metas + 32*56B infos)
   execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numKeys totalWritableLookups numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64) (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
