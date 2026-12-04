@@ -149,8 +149,7 @@ fn main() {
     let mut vt_msg = Vec::new();
     vt_msg.push(1); // num_signers = 1 (vault0)
     vt_msg.push(1); // num_writable_signers = 1
-    vt_msg.push(0); // num_readonly_signers = 0
-    vt_msg.push(1); // num_writable_unsigned = 1 (recipient)
+    vt_msg.push(1); // num_writable_non_signers = 1 (recipient)
     vt_msg.push(3); // account_keys.len = 3
     vt_msg.extend_from_slice(vault0.as_ref());
     vt_msg.extend_from_slice(recipient.pubkey().as_ref());
@@ -165,6 +164,7 @@ fn main() {
     sys_transfer_data.extend_from_slice(&500_000_000u64.to_le_bytes()); // 0.5 SOL
     vt_msg.extend_from_slice(&(sys_transfer_data.len() as u16).to_le_bytes());
     vt_msg.extend_from_slice(&sys_transfer_data);
+    vt_msg.push(0); // address_table_lookups.len = 0
 
     let mut vt_create_data = Vec::new();
     vt_create_data.extend_from_slice(&disc("global", "vault_transaction_create"));
@@ -663,8 +663,7 @@ fn main() {
     let mut prot_msg = Vec::new();
     prot_msg.push(1); // num_signers = 1 (vault0)
     prot_msg.push(1); // num_writable_signers = 1
-    prot_msg.push(0);
-    prot_msg.push(1); // num_writable_unsigned = 1 (prop5!)
+    prot_msg.push(1); // num_writable_non_signers = 1 (prop5!)
     prot_msg.push(3); // account_keys.len = 3
     prot_msg.extend_from_slice(vault0.as_ref());
     prot_msg.extend_from_slice(prop5.as_ref());
@@ -676,6 +675,7 @@ fn main() {
     prot_msg.push(1);
     prot_msg.extend_from_slice(&(sys_transfer_data.len() as u16).to_le_bytes());
     prot_msg.extend_from_slice(&sys_transfer_data);
+    prot_msg.push(0); // address_table_lookups.len = 0
 
     let mut vt5 = Vec::new();
     vt5.extend_from_slice(&disc("global", "vault_transaction_create"));

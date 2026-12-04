@@ -38,7 +38,7 @@ def proposalCreate
     (now : Int) : Except MultisigError Proposal :=
   if !m.isMember creator then
     .error .notAMember
-  else if !m.memberHasPermission creator .initiate then
+  else if !(m.memberHasPermission creator .initiate || m.memberHasPermission creator .vote) then
     .error .unauthorized
   else if txIndex == 0 || txIndex > m.transactionIndex then
     .error .invalidTransactionIndex

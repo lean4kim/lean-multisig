@@ -10,7 +10,13 @@ spec:
 	$(LAKE) build LeanMultisig
 
 test: build/lean_multisig.so
-	cargo run --release --manifest-path tests/Cargo.toml
+	cargo run --release --manifest-path tests/Cargo.toml --bin lean-multisig-tests
+
+test-ts: build/lean_multisig.so
+	npm --prefix tests/ts test
+
+diff-fuzz: build/lean_multisig.so
+	$(LAKE) env lean --run scripts/DiffOracle.lean | cargo run --release --manifest-path tests/Cargo.toml --bin diff_fuzz -- build/lean_multisig.so
 
 proofs:
 	$(LAKE) env lean scripts/Axioms.lean
@@ -18,4 +24,4 @@ proofs:
 clean:
 	rm -rf build
 
-.PHONY: spec test proofs clean
+.PHONY: spec test test-ts diff-fuzz proofs clean

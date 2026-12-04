@@ -122,6 +122,138 @@ decreasing_by
     Args (after 8B disc):
       `vault_index: u8`, `ephemeral_signers: u8`, `transaction_message: Vec<u8>`, `memo: Option<String>`
 -/
+/- Measure `VaultTransactionMessage` size from `TransactionMessage` (SmallVec format) -/
+private def measureIxsLoop (msgPtr msgLen srcOff rem accSize : UInt64) : SolanaM (UInt64 × UInt64) := do
+  if h : rem == 0 then
+    return (srcOff, accSize)
+  else
+    let (_, o1) ← Borsh.readU8 msgPtr msgLen srcOff -- program_id_index
+    let (nAccs, o2) ← Borsh.readU8 msgPtr msgLen o1
+    let o3 := o2 + nAccs.toUInt64
+    SolanaM.require (o3 ≤ msgLen) Errors.invalidTransactionMessage
+    let (dLen, o4) ← Borsh.readU16 msgPtr msgLen o3
+    let o5 := o4 + dLen.toUInt64
+    SolanaM.require (o5 ≤ msgLen) Errors.invalidTransactionMessage
+    let ixSize : UInt64 := 1 + 4 + nAccs.toUInt64 + 4 + dLen.toUInt64
+    measureIxsLoop msgPtr msgLen o5 (rem - 1) (accSize + ixSize)
+termination_by rem.toNat
+decreasing_by
+  have hne : rem ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hpos : 0 < rem.toNat := by
+    have hnz : rem.toNat ≠ 0 := fun hz => hne (UInt64.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (rem - 1).toNat < rem.toNat
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+private def measureLookupsLoop (msgPtr msgLen srcOff rem accSize : UInt64) : SolanaM (UInt64 × UInt64) := do
+  if h : rem == 0 then
+    return (srcOff, accSize)
+  else
+    SolanaM.require (srcOff + 32 ≤ msgLen) Errors.invalidTransactionMessage
+    let (nW, o1) ← Borsh.readU8 msgPtr msgLen (srcOff + 32)
+    let o2 := o1 + nW.toUInt64
+    SolanaM.require (o2 ≤ msgLen) Errors.invalidTransactionMessage
+    let (nR, o3) ← Borsh.readU8 msgPtr msgLen o2
+    let o4 := o3 + nR.toUInt64
+    SolanaM.require (o4 ≤ msgLen) Errors.invalidTransactionMessage
+    let lkSize : UInt64 := 32 + 4 + nW.toUInt64 + 4 + nR.toUInt64
+    measureLookupsLoop msgPtr msgLen o4 (rem - 1) (accSize + lkSize)
+termination_by rem.toNat
+decreasing_by
+  have hne : rem ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hpos : 0 < rem.toNat := by
+    have hnz : rem.toNat ≠ 0 := fun hz => hne (UInt64.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (rem - 1).toNat < rem.toNat
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+@[noinline] private def measureVaultTxMsg (msgPtr msgLen : UInt64) : SolanaM UInt64 := do
+  SolanaM.require (3 ≤ msgLen) Errors.invalidTransactionMessage
+  let (nKeys, o1) ← Borsh.readU8 msgPtr msgLen 3
+  let o2 := o1 + nKeys.toUInt64 * 32
+  SolanaM.require (o2 ≤ msgLen) Errors.invalidTransactionMessage
+  let (nIxs, o3) ← Borsh.readU8 msgPtr msgLen o2
+  let (o4, ixsSize) ← measureIxsLoop msgPtr msgLen o3 nIxs.toUInt64 0
+  let (nLookups, o5) ← Borsh.readU8 msgPtr msgLen o4
+  let (o6, lookupsSize) ← measureLookupsLoop msgPtr msgLen o5 nLookups.toUInt64 0
+  SolanaM.require (o6 == msgLen) Errors.invalidTransactionMessage
+  return 3 + 4 + nKeys.toUInt64 * 32 + 4 + ixsSize + 4 + lookupsSize
+
+private def writeIxsLoop (dstPtr : Ptr) (dstOff : UInt64) (msgPtr : Ptr) (srcOff rem : UInt64) : SolanaM (UInt64 × UInt64) := do
+  if h : rem == 0 then
+    return (dstOff, srcOff)
+  else
+    let progIdx ← rawLoadU8 (msgPtr + srcOff)
+    rawStoreU8 (dstPtr + dstOff) progIdx
+    let nAccs ← rawLoadU8 (msgPtr + srcOff + 1)
+    rawStoreU32 (dstPtr + dstOff + 1) nAccs.toUInt32
+    copyFwd (dstPtr + dstOff + 5) (msgPtr + srcOff + 2) nAccs.toUInt64 0
+    let srcAfterAccs := srcOff + 2 + nAccs.toUInt64
+    let dstAfterAccs := dstOff + 5 + nAccs.toUInt64
+    let dLen ← rawLoadU16 (msgPtr + srcAfterAccs)
+    rawStoreU32 (dstPtr + dstAfterAccs) dLen.toUInt32
+    copyFwd (dstPtr + dstAfterAccs + 4) (msgPtr + srcAfterAccs + 2) dLen.toUInt64 0
+    writeIxsLoop dstPtr (dstAfterAccs + 4 + dLen.toUInt64) msgPtr (srcAfterAccs + 2 + dLen.toUInt64) (rem - 1)
+termination_by rem.toNat
+decreasing_by
+  have hne : rem ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hpos : 0 < rem.toNat := by
+    have hnz : rem.toNat ≠ 0 := fun hz => hne (UInt64.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (rem - 1).toNat < rem.toNat
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+private def writeLookupsLoop (dstPtr : Ptr) (dstOff : UInt64) (msgPtr : Ptr) (srcOff rem : UInt64) : SolanaM Unit := do
+  if h : rem == 0 then
+    return ()
+  else
+    pubkeyCopy (dstPtr + dstOff) (msgPtr + srcOff)
+    let nW ← rawLoadU8 (msgPtr + srcOff + 32)
+    rawStoreU32 (dstPtr + dstOff + 32) nW.toUInt32
+    copyFwd (dstPtr + dstOff + 36) (msgPtr + srcOff + 33) nW.toUInt64 0
+    let srcAfterW := srcOff + 33 + nW.toUInt64
+    let dstAfterW := dstOff + 36 + nW.toUInt64
+    let nR ← rawLoadU8 (msgPtr + srcAfterW)
+    rawStoreU32 (dstPtr + dstAfterW) nR.toUInt32
+    copyFwd (dstPtr + dstAfterW + 4) (msgPtr + srcAfterW + 1) nR.toUInt64 0
+    writeLookupsLoop dstPtr (dstAfterW + 4 + nR.toUInt64) msgPtr (srcAfterW + 1 + nR.toUInt64) (rem - 1)
+termination_by rem.toNat
+decreasing_by
+  have hne : rem ≠ 0 := by intro h0; simp [h0] at h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hpos : 0 < rem.toNat := by
+    have hnz : rem.toNat ≠ 0 := fun hz => hne (UInt64.toNat_inj.mp (by rw [hz]; rfl))
+    omega
+  change (rem - 1).toNat < rem.toNat
+  rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+  omega
+
+@[noinline] private def writeVaultTxMsg (dstPtr msgPtr : Ptr) : SolanaM Unit := do
+  let b0 ← rawLoadU8 msgPtr
+  let b1 ← rawLoadU8 (msgPtr + 1)
+  let b2 ← rawLoadU8 (msgPtr + 2)
+  rawStoreU8 dstPtr b0
+  rawStoreU8 (dstPtr + 1) b1
+  rawStoreU8 (dstPtr + 2) b2
+  let nKeys ← rawLoadU8 (msgPtr + 3)
+  rawStoreU32 (dstPtr + 3) nKeys.toUInt32
+  let keysBytes := nKeys.toUInt64 * 32
+  copyFwd (dstPtr + 7) (msgPtr + 4) keysBytes 0
+  let srcIxs := 4 + keysBytes
+  let dstIxs := 7 + keysBytes
+  let nIxs ← rawLoadU8 (msgPtr + srcIxs)
+  rawStoreU32 (dstPtr + dstIxs) nIxs.toUInt32
+  let (dstLookups, srcLookups) ← writeIxsLoop dstPtr (dstIxs + 4) msgPtr (srcIxs + 1) nIxs.toUInt64
+  let nLookups ← rawLoadU8 (msgPtr + srcLookups)
+  rawStoreU32 (dstPtr + dstLookups) nLookups.toUInt32
+  writeLookupsLoop dstPtr (dstLookups + 4) msgPtr (srcLookups + 1) nLookups.toUInt64
+
 @[noinline] def vaultTransactionCreate (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
   let multisig := a0
   let txAcc ← AccountView.nextCursor multisig
@@ -149,6 +281,7 @@ decreasing_by
   let (msgLen, off3) ← Borsh.readU32 ixPtr ixLen off2
   SolanaM.require (off3 + msgLen.toUInt64 ≤ ixLen) Err.borshIoError
   let msgPtr := ixPtr + off3
+  let vaultMsgSize ← measureVaultTxMsg msgPtr msgLen.toUInt64
 
   let curTxIdx ← rawLoadU64 (msPtr + MultisigAcc.offTxIndex)
   let newTxIdx := curTxIdx + 1
@@ -157,8 +290,8 @@ decreasing_by
   let txBump ← findTxBump (AccountView.keyPtr txAcc) (AccountView.keyPtr multisig) newTxIdx progId
   let vaultBump ← findVaultBump (AccountView.keyPtr multisig) progId vaultIndex
 
-  -- VaultTransaction layout: 8(disc) + 32(ms) + 32(creator) + 8(idx) + 1(bump) + 1(vIdx) + 1(vBump) + 4(ephemLen=0) + msgLen
-  let space : UInt64 := 87 + msgLen.toUInt64
+  -- VaultTransaction layout: 8(disc) + 32(ms) + 32(creator) + 8(idx) + 1(bump) + 1(vIdx) + 1(vBump) + 4(ephemLen=0) + vaultMsgSize
+  let space : UInt64 := 87 + vaultMsgSize
   let curLen ← AccountView.dataLen txAcc
   if curLen == 0 then
     initVaultTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
@@ -173,7 +306,7 @@ decreasing_by
   rawStoreU8  (txPtr + VaultTxAcc.offBump) txBump
   rawStoreU8  (txPtr + VaultTxAcc.offVaultIndex) vaultIndex
   rawStoreU32 (txPtr + VaultTxAcc.offEphemLen) 0
-  copyFwd (txPtr + VaultTxAcc.offEphemBumps) msgPtr msgLen.toUInt64 0
+  writeVaultTxMsg (txPtr + VaultTxAcc.offEphemBumps) msgPtr
   rawStoreU8  (txPtr + VaultTxAcc.offVaultBump) vaultBump
 
 /-- Collect all `totalAccs` `AccountView`s into `allAccsPtr`, resolving duplicate stubs (`dup != 0xFF`)
@@ -252,18 +385,18 @@ decreasing_by
     (protPropKeyPtr protMsKeyPtr protTxKeyPtr signersArrPtr cpiBuf : Ptr) : SolanaM Unit := do
   if h : rem == 0 then return ()
   else
-    -- CompiledInstruction: program_id_index(u8), account_indexes(SmallVec<u8, u8>), data(SmallVec<u16, u8>)
+    -- MultisigCompiledInstruction: program_id_index(u8), account_indexes(Vec<u8>), data(Vec<u8>)
     let (progAccIdx, off1) ← Borsh.readU8 txPtr txLen off
     SolanaM.require (progAccIdx.toUInt64 < numRem) Errors.invalidNumberOfAccounts
     let progAcc ← rawLoadU64 (remAccsPtr + progAccIdx.toUInt64 * 8)
-    let (numIxAccsU8, off2) ← Borsh.readU8 txPtr txLen off1
-    let numIxAccs := numIxAccsU8.toUInt64
+    let (numIxAccsU32, off2) ← Borsh.readU32 txPtr txLen off1
+    let numIxAccs := numIxAccsU32.toUInt64
     SolanaM.require (numIxAccs ≤ 32) Errors.invalidNumberOfAccounts
     SolanaM.require (off2 + numIxAccs ≤ txLen) Err.borshIoError
     let ixAccIdxsPtr := txPtr + off2
     let off3 := off2 + numIxAccs
-    let (dataLenU16, off4) ← Borsh.readU16 txPtr txLen off3
-    let dataLen := dataLenU16.toUInt64
+    let (dataLenU32, off4) ← Borsh.readU32 txPtr txLen off3
+    let dataLen := dataLenU32.toUInt64
     SolanaM.require (off4 + dataLen ≤ txLen) Err.borshIoError
     let dataPtr := txPtr + off4
     let nextOff := off4 + dataLen
@@ -407,13 +540,13 @@ decreasing_by
   let msgOff := VaultTxAcc.offEphemBumps + ephemLen.toUInt64
   let (numSigners, off1) ← Borsh.readU8 txPtr txLen msgOff
   let (numWritableSigned, off2) ← Borsh.readU8 txPtr txLen off1
-  let (numReadonlySigned, off3) ← Borsh.readU8 txPtr txLen off2
-  let (numWritableUnsigned, off4) ← Borsh.readU8 txPtr txLen off3
-  let (numKeysU8, off5) ← Borsh.readU8 txPtr txLen off4
-  let numKeys := numKeysU8.toUInt64
-  let keysEnd := off5 + numKeys * 32
+  let (numWritableUnsigned, off3) ← Borsh.readU8 txPtr txLen off2
+  let numReadonlySigned : UInt8 := numSigners - numWritableSigned
+  let (numKeysU32, off4) ← Borsh.readU32 txPtr txLen off3
+  let numKeys := numKeysU32.toUInt64
+  let keysEnd := off4 + numKeys * 32
   SolanaM.require (keysEnd ≤ txLen) Errors.invalidTransactionMessage
-  let (numIxsU8, off6) ← Borsh.readU8 txPtr txLen keysEnd
+  let (numIxsU32, off6) ← Borsh.readU32 txPtr txLen keysEnd
 
   -- Collect all accounts (resolving any duplicate stubs) and slice remaining_accounts = allAccs[4..]
   let numRem := totalAccs - 4
@@ -434,7 +567,7 @@ decreasing_by
   let signersArrPtr ← writePdaSigner5 sbuf tagBuf 8 (AccountView.keyPtr multisig) 32 (tagBuf + 8) 5 (tagBuf + 13) 1 (tagBuf + 14) 1
 
   -- Execute all compiled instructions using hoisted stack CPI buffer (40B ix + 32*16B metas + 32*56B infos)
-  execCompiledIxs txPtr txLen off6 numIxsU8.toUInt64 numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
+  execCompiledIxs txPtr txLen off6 numIxsU32.toUInt64 numSigners numWritableSigned numReadonlySigned numWritableUnsigned remAccsPtr numRem (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) (AccountView.keyPtr txAcc) signersArrPtr cpiBuf
 
   -- Mark proposal Executed
   rawStoreU8 (propPtr + ProposalAcc.offStatus) ProposalAcc.statusExecuted

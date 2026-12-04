@@ -223,18 +223,20 @@ theorem proposalReject_preserves_disjoint_and_nodup
 
 /-! ### 5. Role Bitmask Isolation -/
 
-theorem proposalCreate_requires_initiate
+theorem proposalCreate_requires_initiate_or_vote
     (m : Multisig) (multisigKey creator : Pubkey) (txIndex : Nat) (draft : Bool) (now : Int)
     (p : Proposal)
     (h : proposalCreate m multisigKey creator txIndex draft now = .ok p) :
-    m.isMember creator = true ∧ m.memberHasPermission creator .initiate = true := by
+    m.isMember creator = true ∧
+      (m.memberHasPermission creator .initiate = true ∨ m.memberHasPermission creator .vote = true) := by
   unfold proposalCreate at h
   split at h; · cases h
   split at h; · cases h
   rename_i h1 h2
   simp only [Bool.not_eq_true'] at h1 h2
   exact ⟨by cases hmem : m.isMember creator <;> simp_all,
-         by cases hperm : m.memberHasPermission creator .initiate <;> simp_all⟩
+         by cases hi : m.memberHasPermission creator .initiate <;>
+            cases hv : m.memberHasPermission creator .vote <;> simp_all⟩
 
 theorem proposalActivate_requires_initiate
     (m : Multisig) (p p' : Proposal) (member : Pubkey) (now : Int)

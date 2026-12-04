@@ -1,0 +1,523 @@
+import assert from "node:assert/strict";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  AccountInfo,
+  Connection,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+  TransactionInstruction,
+  TransactionMessage,
+} from "@solana/web3.js";
+import * as multisig from "@sqds/multisig";
+import { FailedTransactionMetadata, LiteSVM } from "litesvm";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const SO_PATH = path.resolve(__dirname, "../../build/lean_multisig.so");
+
+const { Permission, Permissions } = multisig.types;
+const { Multisig, Proposal, VaultTransaction, ConfigTransaction } =
+  multisig.accounts;
+
+type Address = Parameters<LiteSVM["getAccount"]>[0];
+type KitTx = Parameters<LiteSVM["sendTransaction"]>[0];
+
+const addr = (pk: PublicKey): Address => pk.toBase58() as Address;
+
+function toKitTx(tx: Transaction): KitTx {
+  const messageBytes = new Uint8Array(tx.serializeMessage());
+  const signatures: Record<string, Uint8Array> = {};
+  for (const sig of tx.signatures) {
+    if (!sig.signature) {
+      throw new Error(`Missing signature for ${sig.publicKey.toBase58()}`);
+    }
+    signatures[sig.publicKey.toBase58()] = new Uint8Array(sig.signature);
+  }
+  return { messageBytes, signatures } as unknown as KitTx;
+}
+
+function makeConnectionShim(svm: LiteSVM): Connection {
+  return {
+    async getAccountInfo(
+      publicKey: PublicKey
+    ): Promise<AccountInfo<Buffer> | null> {
+      const acc = svm.getAccount(addr(publicKey));
+      if (!acc.exists) return null;
+      return {
+        data: Buffer.from(acc.data),
+        executable: acc.executable,
+        lamports: Number(acc.lamports),
+        owner: new PublicKey(acc.programAddress),
+        rentEpoch: 0,
+      };
+    },
+    async getMultipleAccountsInfo(
+      publicKeys: PublicKey[]
+    ): Promise<(AccountInfo<Buffer> | null)[]> {
+      return Promise.all(
+        publicKeys.map(async (pk) => {
+          const acc = svm.getAccount(addr(pk));
+          if (!acc.exists) return null;
+          return {
+            data: Buffer.from(acc.data),
+            executable: acc.executable,
+            lamports: Number(acc.lamports),
+            owner: new PublicKey(acc.programAddress),
+            rentEpoch: 0,
+          };
+        })
+      );
+    },
+  } as unknown as Connection;
+}
+
+function sendIx(
+  svm: LiteSVM,
+  payer: Keypair,
+  signers: Keypair[],
+  ixs: TransactionInstruction[],
+  label: string
+) {
+  const tx = new Transaction();
+  tx.recentBlockhash = svm.latestBlockhash() as string;
+  tx.feePayer = payer.publicKey;
+  tx.add(...ixs);
+  tx.sign(payer, ...signers);
+  const res = svm.sendTransaction(toKitTx(tx));
+  if (res instanceof FailedTransactionMetadata) {
+    const logs = res.meta().logs().join("\n  ");
+    throw new Error(`[${label}] failed: ${res.toString()}\n  ${logs}`);
+  }
+  return res;
+}
+
+function sendIxExpectFail(
+  svm: LiteSVM,
+  payer: Keypair,
+  signers: Keypair[],
+  ixs: TransactionInstruction[],
+  label: string
+): FailedTransactionMetadata {
+  const tx = new Transaction();
+  tx.recentBlockhash = svm.latestBlockhash() as string;
+  tx.feePayer = payer.publicKey;
+  tx.add(...ixs);
+  tx.sign(payer, ...signers);
+  const res = svm.sendTransaction(toKitTx(tx));
+  if (!(res instanceof FailedTransactionMetadata)) {
+    throw new Error(`[${label}] unexpectedly succeeded`);
+  }
+  return res;
+}
+
+async function main() {
+  const svm = new LiteSVM();
+  svm.addProgramFromFile(addr(multisig.PROGRAM_ID), SO_PATH);
+  const connection = makeConnectionShim(svm);
+
+  const creator = Keypair.generate();
+  const alice = Keypair.generate();
+  const bob = Keypair.generate();
+  const charlie = Keypair.generate();
+  const treasury = Keypair.generate();
+  const recipient = Keypair.generate();
+  const createKey = Keypair.generate();
+
+  for (const kp of [creator, alice, bob, charlie, treasury]) {
+    svm.airdrop(addr(kp.publicKey), BigInt(10 * LAMPORTS_PER_SOL) as never);
+  }
+
+  const [programConfigPda] = multisig.getProgramConfigPda({});
+  // Seed ProgramConfig account owned by multisig.PROGRAM_ID for multisigCreateV2
+  const programConfigData = Buffer.alloc(104);
+  Buffer.from([196, 210, 90, 231, 144, 149, 140, 63]).copy(
+    programConfigData,
+    0
+  );
+  creator.publicKey.toBuffer().copy(programConfigData, 8);
+  treasury.publicKey.toBuffer().copy(programConfigData, 48);
+  svm.setAccount({
+    address: addr(programConfigPda),
+    lamports: 1_000_000_000n as never,
+    data: new Uint8Array(programConfigData),
+    executable: false,
+    programAddress: addr(multisig.PROGRAM_ID),
+    space: BigInt(programConfigData.length),
+  });
+
+  const [multisigPda] = multisig.getMultisigPda({
+    createKey: createKey.publicKey,
+  });
+
+  // 1. multisigCreateV2 via @sqds/multisig
+  const createIx = multisig.instructions.multisigCreateV2({
+    treasury: treasury.publicKey,
+    creator: creator.publicKey,
+    multisigPda,
+    configAuthority: null,
+    threshold: 2,
+    members: [
+      { key: alice.publicKey, permissions: Permissions.all() },
+      {
+        key: bob.publicKey,
+        permissions: Permissions.fromPermissions([Permission.Vote]),
+      },
+      { key: charlie.publicKey, permissions: Permissions.all() },
+    ],
+    timeLock: 0,
+    createKey: createKey.publicKey,
+    rentCollector: null,
+    memo: "lean-multisig drop-in",
+  });
+
+  sendIx(svm, creator, [createKey], [createIx], "multisigCreateV2");
+
+  const msAcc = await Multisig.fromAccountAddress(connection, multisigPda);
+  assert.equal(msAcc.threshold, 2, "threshold == 2");
+  assert.equal(msAcc.members.length, 3, "members.length == 3");
+  assert.equal(BigInt(msAcc.transactionIndex.toString()), 0n, "txIndex == 0");
+  assert.equal(msAcc.timeLock, 0, "timeLock == 0");
+  console.log("[PASS] @sqds/multisig multisigCreateV2 + Multisig.fromAccountAddress");
+
+  // 2. VaultTransactionCreate + ProposalCreate + Approve x2 + VaultTransactionExecute + Close
+  const [vaultPda] = multisig.getVaultPda({ multisigPda, index: 0 });
+  svm.airdrop(addr(vaultPda), BigInt(5 * LAMPORTS_PER_SOL) as never);
+
+  const transferAmount = 1_000_000_000;
+  const transferIx = SystemProgram.transfer({
+    fromPubkey: vaultPda,
+    toPubkey: recipient.publicKey,
+    lamports: transferAmount,
+  });
+
+  const txMsg = new TransactionMessage({
+    payerKey: vaultPda,
+    recentBlockhash: svm.latestBlockhash() as string,
+    instructions: [transferIx],
+  });
+
+  const txIndex1 = 1n;
+  const [tx1Pda] = multisig.getTransactionPda({
+    multisigPda,
+    index: txIndex1,
+  });
+  const [prop1Pda] = multisig.getProposalPda({
+    multisigPda,
+    transactionIndex: txIndex1,
+  });
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.vaultTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex1,
+        creator: alice.publicKey,
+        vaultIndex: 0,
+        ephemeralSigners: 0,
+        transactionMessage: txMsg,
+        memo: "pay recipient",
+      }),
+    ],
+    "vaultTransactionCreate"
+  );
+
+  const vtAcc = await VaultTransaction.fromAccountAddress(connection, tx1Pda);
+  assert.equal(vtAcc.vaultIndex, 0);
+  assert.equal(BigInt(vtAcc.index.toString()), 1n);
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex1,
+      }),
+    ],
+    "proposalCreate(1)"
+  );
+
+  let prop1 = await Proposal.fromAccountAddress(connection, prop1Pda);
+  assert.equal(prop1.status.__kind, "Active");
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex1,
+      }),
+    ],
+    "proposalApprove(1, alice)"
+  );
+
+  sendIx(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: bob.publicKey,
+        transactionIndex: txIndex1,
+      }),
+    ],
+    "proposalApprove(1, bob)"
+  );
+
+  prop1 = await Proposal.fromAccountAddress(connection, prop1Pda);
+  assert.equal(prop1.status.__kind, "Approved");
+  assert.equal(prop1.approved.length, 2);
+
+  const { instruction: execVaultIx } =
+    await multisig.instructions.vaultTransactionExecute({
+      connection,
+      multisigPda,
+      transactionIndex: txIndex1,
+      member: alice.publicKey,
+    });
+
+  sendIx(svm, alice, [], [execVaultIx], "vaultTransactionExecute(1)");
+
+  assert.equal(
+    svm.getBalance(addr(recipient.publicKey)),
+    BigInt(transferAmount),
+    "recipient received 1 SOL"
+  );
+  prop1 = await Proposal.fromAccountAddress(connection, prop1Pda);
+  assert.equal(prop1.status.__kind, "Executed");
+  console.log("[PASS] @sqds/multisig VaultTransaction full flow + VaultTransaction.fromAccountAddress");
+
+  // Closing with rentCollector == null must fail with Custom(6032) (RentReclamationDisabled)
+  sendIxExpectFail(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.vaultTransactionAccountsClose({
+        multisigPda,
+        rentCollector: alice.publicKey,
+        transactionIndex: txIndex1,
+      }),
+    ],
+    "vaultTransactionAccountsClose(1) without rentCollector"
+  );
+  console.log("[PASS] @sqds/multisig RentReclamationDisabled (6032) enforced");
+
+  // 3. ConfigTransactionCreate (ChangeThreshold + SetTimeLock + SetRentCollector) + Approve x2 + Execute + Close
+  const txIndex2 = 2n;
+  const [tx2Pda] = multisig.getTransactionPda({
+    multisigPda,
+    index: txIndex2,
+  });
+  const [prop2Pda] = multisig.getProposalPda({
+    multisigPda,
+    transactionIndex: txIndex2,
+  });
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.configTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex2,
+        creator: alice.publicKey,
+        actions: [
+          { __kind: "ChangeThreshold", newThreshold: 1 },
+          { __kind: "SetTimeLock", newTimeLock: 5 },
+          { __kind: "SetRentCollector", newRentCollector: alice.publicKey },
+        ],
+      }),
+    ],
+    "configTransactionCreate(2)"
+  );
+
+  const ctAcc = await ConfigTransaction.fromAccountAddress(connection, tx2Pda);
+  assert.equal(ctAcc.actions.length, 3);
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex2,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex2,
+      }),
+    ],
+    "proposalCreate + approve(alice) for tx2"
+  );
+  sendIx(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: bob.publicKey,
+        transactionIndex: txIndex2,
+      }),
+    ],
+    "proposalApprove(bob) for tx2"
+  );
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.configTransactionExecute({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex2,
+      }),
+    ],
+    "configTransactionExecute(2)"
+  );
+
+  const msAfterConfig = await Multisig.fromAccountAddress(
+    connection,
+    multisigPda
+  );
+  assert.equal(msAfterConfig.threshold, 1, "threshold updated to 1");
+  assert.equal(msAfterConfig.timeLock, 5, "timeLock updated to 5");
+  assert.equal(
+    BigInt(msAfterConfig.staleTransactionIndex.toString()),
+    2n,
+    "staleTransactionIndex == 2"
+  );
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.vaultTransactionAccountsClose({
+        multisigPda,
+        rentCollector: alice.publicKey,
+        transactionIndex: txIndex1,
+      }),
+      multisig.instructions.configTransactionAccountsClose({
+        multisigPda,
+        rentCollector: alice.publicKey,
+        transactionIndex: txIndex2,
+      }),
+    ],
+    "accountsClose(1 & 2)"
+  );
+  assert.equal(svm.getAccount(addr(tx1Pda)).exists, false, "tx1Pda closed");
+  assert.equal(svm.getAccount(addr(prop1Pda)).exists, false, "prop1Pda closed");
+  assert.equal(svm.getAccount(addr(tx2Pda)).exists, false, "tx2Pda closed");
+  assert.equal(svm.getAccount(addr(prop2Pda)).exists, false, "prop2Pda closed");
+  console.log("[PASS] @sqds/multisig ConfigTransaction + Vault/Config AccountsClose");
+
+  // 4. Draft -> Activate -> Execute permission check -> Approve -> Cancel
+  const txIndex3 = 3n;
+  const [prop3Pda] = multisig.getProposalPda({
+    multisigPda,
+    transactionIndex: txIndex3,
+  });
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.configTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex3,
+        creator: alice.publicKey,
+        actions: [{ __kind: "SetTimeLock", newTimeLock: 0 }],
+      }),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex3,
+        isDraft: true,
+      }),
+    ],
+    "draft proposal(3)"
+  );
+
+  let prop3 = await Proposal.fromAccountAddress(connection, prop3Pda);
+  assert.equal(prop3.status.__kind, "Draft");
+
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalActivate({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex3,
+      }),
+    ],
+    "proposalActivate(3)"
+  );
+  prop3 = await Proposal.fromAccountAddress(connection, prop3Pda);
+  assert.equal(prop3.status.__kind, "Active");
+
+  // Bob cannot execute (lacks Execute permission)
+  sendIxExpectFail(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.configTransactionExecute({
+        multisigPda,
+        member: bob.publicKey,
+        transactionIndex: txIndex3,
+      }),
+    ],
+    "bob cannot execute"
+  );
+
+  // Approve by Alice -> Approved (threshold=1), then Cancel by Alice -> Cancelled
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex3,
+      }),
+      multisig.instructions.proposalCancel({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex3,
+      }),
+    ],
+    "approve + cancel(3)"
+  );
+  prop3 = await Proposal.fromAccountAddress(connection, prop3Pda);
+  assert.equal(prop3.status.__kind, "Cancelled");
+  console.log("[PASS] @sqds/multisig Draft -> Activate -> Approve -> Cancel");
+
+  console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

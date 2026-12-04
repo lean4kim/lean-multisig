@@ -13,7 +13,7 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Proofs.approve_and_reject_cannot_both_reach_quorum
 #print axioms LeanMultisig.Model.Proofs.proposalApprove_preserves_disjoint_and_nodup
 #print axioms LeanMultisig.Model.Proofs.proposalReject_preserves_disjoint_and_nodup
-#print axioms LeanMultisig.Model.Proofs.proposalCreate_requires_initiate
+#print axioms LeanMultisig.Model.Proofs.proposalCreate_requires_initiate_or_vote
 #print axioms LeanMultisig.Model.Proofs.proposalActivate_requires_initiate
 #print axioms LeanMultisig.Model.Proofs.proposalApprove_requires_vote
 #print axioms LeanMultisig.Model.Proofs.proposalReject_requires_vote
