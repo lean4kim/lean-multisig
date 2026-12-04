@@ -41,6 +41,7 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Proofs.batchAddTransaction_preserves_bound
 #print axioms LeanMultisig.Model.Proofs.batchExecuteTransaction_preserves_bound
 #print axioms LeanMultisig.Model.Proofs.spendingLimitUse_preserves_bound
+#print axioms LeanMultisig.Model.Proofs.spendingLimitUse_within_remaining
 #print axioms LeanMultisig.Model.Refinement.wire_initiate_bit
 #print axioms LeanMultisig.Model.Refinement.wire_vote_bit
 #print axioms LeanMultisig.Model.Refinement.wire_execute_bit
@@ -66,6 +67,11 @@ import LeanMultisig
 #print axioms LeanMultisig.Program.Verify.core_entrypoint_requires_8_bytes
 #print axioms LeanMultisig.Program.Verify.full_entrypoint_requires_8_bytes
 #print axioms LeanMultisig.Program.Verify.proposalActivate_requires_accounts
+#print axioms LeanMultisig.Program.Verify.i64Ge_refl
+#print axioms LeanMultisig.Program.Verify.freshPda_requires_empty
+#print axioms LeanMultisig.Program.Verify.closeAccount_requires_writable_non_aliased
+#print axioms LeanMultisig.Program.Verify.spendingLimitFor_requires_owner_disc_multisig
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_static_key_bound
 #print axioms LeanMultisig.Geppetto.Verify.multisig_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.proposal_validate_requires_owner
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_rejects_short_ix

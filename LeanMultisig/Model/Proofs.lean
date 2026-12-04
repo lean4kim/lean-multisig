@@ -621,4 +621,32 @@ theorem spendingLimitUse_preserves_bound
       simp only
       omega
 
+theorem spendingLimitUse_within_remaining
+    (sl sl' : SpendingLimit) (useAmount now : Nat)
+    (h : spendingLimitUse sl useAmount now = .ok sl') :
+    sl'.amount = sl.amount ∧
+    useAmount ≤ (if sl.periodSeconds > 0 ∧ now > sl.lastReset ∧ now - sl.lastReset > sl.periodSeconds
+                 then sl.amount else sl.remainingAmount) := by
+  unfold spendingLimitUse at h
+  dsimp only at h
+  by_cases hreset : (sl.periodSeconds > 0 && now > sl.lastReset && now - sl.lastReset > sl.periodSeconds) = true
+  · simp only [hreset, ↓reduceIte] at h
+    have hc : sl.periodSeconds > 0 ∧ now > sl.lastReset ∧ now - sl.lastReset > sl.periodSeconds := by
+      simpa [Bool.and_eq_true, decide_eq_true_eq, and_assoc] using hreset
+    by_cases hgt : useAmount > sl.amount
+    · simp [hgt] at h
+    · simp [hgt] at h
+      cases h
+      simp [hc]
+      omega
+  · simp only [hreset, Bool.false_eq_true, ↓reduceIte] at h
+    have hc : ¬(sl.periodSeconds > 0 ∧ now > sl.lastReset ∧ now - sl.lastReset > sl.periodSeconds) := by
+      simpa [Bool.and_eq_true, decide_eq_true_eq, and_assoc] using hreset
+    by_cases hgt : useAmount > sl.remainingAmount
+    · simp [hgt] at h
+    · simp [hgt] at h
+      cases h
+      simp [hc]
+      omega
+
 end LeanMultisig.Model.Proofs
