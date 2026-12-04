@@ -22,48 +22,9 @@ open LeanMultisig.Wire
 open LeanMultisig.Program.Accounts
 open LeanMultisig.Program.Helpers
 
-@[noinline] private def findProposalBumpLoop
-    (expectedKeyPtr multisigKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 35) b
-  let outPtr := buf + 64
-  let slices := buf + 96
-  let rc ← sha256 slices 8 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findProposalBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
 @[noinline] private def findProposalBump
-    (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 224
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8)  Seeds.tagTx0
-  rawStoreU16 (buf + 16) Seeds.tagTx1
-  rawStoreU8  (buf + 18) Seeds.tagTx2
-  rawStoreU64 (buf + 19) Seeds.tagProposal
-  rawStoreU64 (buf + 27) txIdx
-  Seeds.writePdaMarker (buf + 36)
-  let slices := buf + 96
-  Seeds.writeShaSlice slices 0 buf 8
-  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
-  Seeds.writeShaSlice slices 2 (buf + 8) 11
-  Seeds.writeShaSlice slices 3 (buf + 27) 8
-  Seeds.writeShaSlice slices 4 (buf + 19) 8
-  Seeds.writeShaSlice slices 5 (buf + 35) 1
-  Seeds.writeShaSlice slices 6 progIdPtr 32
-  Seeds.writeShaSlice slices 7 (buf + 36) 21
-  findProposalBumpLoop expectedKeyPtr multisigKeyPtr progIdPtr buf 255
+    (expectedKeyPtr multisigKeyPtr : Ptr) (txIdx : UInt64) (progIdPtr : Ptr) : SolanaM UInt8 :=
+  Seeds.findCanonicalProposalBump expectedKeyPtr multisigKeyPtr progIdPtr txIdx
 
 @[noinline] private def initProposalPda
     (sysProg rentPayer proposal multisig : AccountView)
@@ -123,10 +84,10 @@ decreasing_by
   let space : UInt64 := 8 + 32 + 8 + 1 + 8 + 1 + 3 * (4 + membersLen.toUInt64 * 32)
 
   let curLen ← AccountView.dataLen proposal
-  if curLen == 0 then
-    initProposalPda sysProg rentPayer proposal multisig progId txIdx space propBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr proposal)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initProposalPda sysProg rentPayer proposal multisig progId txIdx space propBump
 
   let now ← getClockTimestamp
   let pPtr := AccountView.dataPtr proposal

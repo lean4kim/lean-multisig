@@ -21,7 +21,8 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
   let disc ← rawLoadU64 ix.ptr
   if disc == Discriminators.ixMultisigCreateV2 then
     SolanaM.require (numAccs ≥ 6) Err.notEnoughAccountKeys
-    ConfigIx.multisigCreateV2 a0 progId ix.ptr ix.len
+    -- Core build has no `ProgramConfig` instructions and exposes a fee-free `multisig_create_v2` interface.
+    ConfigIx.multisigCreateV2 a0 progId ix.ptr ix.len (enforceFee := false)
   else if disc == Discriminators.ixProposalCreate then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     ProposalIx.proposalCreate a0 progId ix.ptr ix.len

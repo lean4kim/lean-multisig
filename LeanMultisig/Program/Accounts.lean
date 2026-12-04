@@ -9,6 +9,7 @@
 import LeanSVM
 import LeanMultisig.Wire.Discriminators
 import LeanMultisig.Wire.Errors
+import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 
 namespace LeanMultisig.Program.Accounts
@@ -49,7 +50,7 @@ abbrev offRentCollectorTag : UInt64 := 94
 abbrev memberSize          : UInt64 := 33
 
 /-- Validate owner, discriminator, and minimum size of a `Multisig` account, returning the offset of `bump`. -/
-@[inline] def validateAndBumpOff (acc : AccountView) (progId : Ptr) : SolanaM UInt64 := do
+@[noinline] def validateAndBumpOff (acc : AccountView) (progId : Ptr) : SolanaM UInt64 := do
   let owned ← pubkeyEq (AccountView.ownerPtr acc) progId
   SolanaM.require owned Errors.illegalAccountOwner
   let dlen ← AccountView.dataLen acc
@@ -57,11 +58,16 @@ abbrev memberSize          : UInt64 := 33
   let disc ← AccountView.readDataU64 acc offDisc
   SolanaM.require (disc == Discriminators.accMultisig) Err.invalidAccountData
   let tag ← AccountView.readDataU8 acc offRentCollectorTag
-  if tag == 0 then
-    return 95
-  else
-    SolanaM.require (tag == 1 && dlen ≥ 132) Err.invalidAccountData
-    return 127
+  let bumpOff : UInt64 ←
+    if tag == 0 then
+      pure 95
+    else
+      SolanaM.require (tag == 1 && dlen ≥ 132) Err.invalidAccountData
+      pure 127
+  let dPtr := AccountView.dataPtr acc
+  let bump ← rawLoadU8 (dPtr + bumpOff)
+  Seeds.verifyMultisigPda (AccountView.keyPtr acc) (dPtr + offCreateKey) progId bump
+  return bumpOff
 
 /-- Offset of `members.len` (`u32`) given `bumpOff`. -/
 @[inline] def membersLenOff (bumpOff : UInt64) : UInt64 := bumpOff + 1
@@ -161,7 +167,7 @@ abbrev statusExecuted  : UInt8 := 5
 abbrev statusCancelled : UInt8 := 6
 
 /-- Validate owner, discriminator, and `multisig` match for a `Proposal` account, returning `bumpOff`. -/
-@[inline] def validateAndBumpOff
+@[noinline] def validateAndBumpOff
     (acc : AccountView) (multisigKeyPtr progId : Ptr) : SolanaM UInt64 := do
   let owned ← pubkeyEq (AccountView.ownerPtr acc) progId
   SolanaM.require owned Errors.illegalAccountOwner
@@ -173,7 +179,11 @@ abbrev statusCancelled : UInt8 := 6
   let msEq ← pubkeyEq (dPtr + offMultisig) multisigKeyPtr
   SolanaM.require msEq Errors.proposalForAnotherMultisig
   let st ← rawLoadU8 (dPtr + offStatus)
-  if st == statusExecuting then return 49 else return 57
+  let bumpOff : UInt64 := if st == statusExecuting then 49 else 57
+  let bump ← rawLoadU8 (dPtr + bumpOff)
+  let txIdx ← rawLoadU64 (dPtr + offTxIndex)
+  Seeds.verifyProposalPda (AccountView.keyPtr acc) multisigKeyPtr progId txIdx bump
+  return bumpOff
 
 @[inline] private def packVecRes (found : Bool) (idx len : UInt32) : UInt64 :=
   let fBit : UInt64 := if found then 0x8000000000000000 else 0

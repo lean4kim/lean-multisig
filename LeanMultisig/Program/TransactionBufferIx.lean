@@ -43,27 +43,6 @@ abbrev tagTxBuf0 : UInt64 := 0x746361736e617274
 abbrev tagTxBuf1 : UInt64 := 0x666675625f6e6f69
 abbrev tagTxBuf2 : UInt16 := 0x7265
 
-private def findBufBumpLoop (expectedKeyPtr progIdPtr buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
-  rawStoreU8 (buf + 27) b
-  let outPtr := buf + 56
-  let slices := buf + 88
-  let rc ← sha256 slices 8 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  if eq then return b
-  if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findBufBumpLoop expectedKeyPtr progIdPtr buf (b - 1)
-termination_by b.toNat
-decreasing_by
-  have hne : b ≠ 0 := by intro h0; simp [h0] at h
-  have h1 : (1 : UInt8).toNat = 1 := rfl
-  have hpos : 0 < b.toNat := by
-    have hnz : b.toNat ≠ 0 := fun hz => hne (UInt8.toNat_inj.mp (by rw [hz]; rfl))
-    omega
-  change (b - 1).toNat < b.toNat
-  rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
-  omega
-
 @[noinline] private def findTxBufBump
     (expectedKeyPtr multisigKeyPtr creatorKeyPtr : Ptr) (bufIdx : UInt8) (progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 224
@@ -73,6 +52,7 @@ decreasing_by
   rawStoreU16 (buf + 24) tagTxBuf2
   rawStoreU8  (buf + 26) bufIdx
   Seeds.writePdaMarker (buf + 28)
+  let outPtr := buf + 56
   let slices := buf + 88
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 multisigKeyPtr 32
@@ -82,7 +62,10 @@ decreasing_by
   Seeds.writeShaSlice slices 5 (buf + 27) 1
   Seeds.writeShaSlice slices 6 progIdPtr 32
   Seeds.writeShaSlice slices 7 (buf + 28) 21
-  findBufBumpLoop expectedKeyPtr progIdPtr buf 255
+  let b ← Seeds.findCanonicalBumpLoop slices 8 (buf + 27) outPtr 255
+  let eq ← pubkeyEq expectedKeyPtr outPtr
+  SolanaM.require eq Err.invalidSeeds
+  return b
 
 @[noinline] private def initTxBufPda
     (sysProg rentPayer bufAcc multisig creator : AccountView)
@@ -291,10 +274,10 @@ decreasing_by
   let vaultBump ← findVaultBump (AccountView.keyPtr multisig) progId vaultIndex
   let space : UInt64 := 87 + ephemSigners.toUInt64 + vaultMsgSize
   let curLen ← AccountView.dataLen txAcc
-  if curLen == 0 then
-    initVaultTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
-  else
-    SolanaM.require (curLen ≥ space) Err.accountDataTooSmall
+  SolanaM.require (curLen == 0) Err.accountAlreadyInitialized
+  let sysOwned ← isZero32 (AccountView.ownerPtr txAcc)
+  SolanaM.require sysOwned Errors.illegalAccountOwner
+  initVaultTxPda sysProg rentPayer txAcc multisig progId newTxIdx space txBump
 
   let txPtr := AccountView.dataPtr txAcc
   rawStoreU64 (txPtr + VaultTxAcc.offDisc) Discriminators.accVaultTransaction

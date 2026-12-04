@@ -78,13 +78,34 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
+/-- Check if 32 bytes at `p` are all zero. -/
+@[inline] def isZero32 (p : Ptr) : SolanaM Bool := do
+  let w0 ← rawLoadU64 p
+  let w1 ← rawLoadU64 (p + 8)
+  let w2 ← rawLoadU64 (p + 16)
+  let w3 ← rawLoadU64 (p + 24)
+  return (w0 ||| w1 ||| w2 ||| w3) == 0
+
+/-- Validate that `sysProg` is the executable System Program (`11111111111111111111111111111111`). -/
+@[inline] def requireSystemProgram (sysProg : AccountView) : SolanaM Unit := do
+  let isSysKey ← isZero32 (AccountView.keyPtr sysProg)
+  SolanaM.require isSysKey Errors.invalidAccount
+  let isExec ← AccountView.isExecutable sysProg
+  SolanaM.require isExec Errors.invalidAccount
+
 /-- Allocate + Assign a PDA account via `SystemProgram::Allocate` (opcode 8) and
     `SystemProgram::Assign` (opcode 1), plus `SystemProgram::Transfer` (opcode 2) for rent.
-    `seedsArrPtr` points to `SolSignerSeeds` (`(seedsPtr, numSeeds)`), `numSeeds` is `u64`. -/
+    Validates the executable System Program, requires `pdaAcc` to be initially empty and
+    System-owned, and verifies resulting ownership and data length after CPI. -/
 @[noinline] def allocateAndAssignPda
     (sysProg payer pdaAcc : AccountView)
     (progId : Ptr) (space : UInt64)
     (signersArrPtr : Ptr) : SolanaM Unit := do
+  requireSystemProgram sysProg
+  let initLen ← AccountView.dataLen pdaAcc
+  SolanaM.require (initLen == 0) Err.accountAlreadyInitialized
+  let initSysOwned ← isZero32 (AccountView.ownerPtr pdaAcc)
+  SolanaM.require initSysOwned Errors.illegalAccountOwner
   let curLamports ← AccountView.lamports pdaAcc
   let minRent := rentExemptMinimum space
   if curLamports < minRent then
@@ -116,14 +137,10 @@ decreasing_by
   writeInstruction buf2 (AccountView.keyPtr sysProg) metas2 1 data2 36
   let rc2 ← sysInvokeSignedC buf2 infos2 1 signersArrPtr 1
   SolanaM.require (rc2 == 0) rc2
-
-/-- Check if 32 bytes at `p` are all zero. -/
-@[inline] def isZero32 (p : Ptr) : SolanaM Bool := do
-  let w0 ← rawLoadU64 p
-  let w1 ← rawLoadU64 (p + 8)
-  let w2 ← rawLoadU64 (p + 16)
-  let w3 ← rawLoadU64 (p + 24)
-  return (w0 ||| w1 ||| w2 ||| w3) == 0
+  let postOwned ← pubkeyEq (AccountView.ownerPtr pdaAcc) progId
+  SolanaM.require postOwned Errors.illegalAccountOwner
+  let postLen ← AccountView.dataLen pdaAcc
+  SolanaM.require (postLen == space) Err.invalidAccountData
 
 /-- Build a 1-signer `SolSignerSeeds` array for 3 seeds `(s0, s1, bump)` in `sbuf` (64 bytes). -/
 @[inline] def writePdaSigner3
