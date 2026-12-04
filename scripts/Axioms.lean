@@ -48,3 +48,14 @@ import LeanMultisig
 #print axioms LeanMultisig.Model.Refinement.wire_status_terminal_iff
 #print axioms LeanMultisig.Model.Refinement.wire_cutoff_eq_model
 #print axioms LeanMultisig.Model.Refinement.wireStaticWritable_spec
+#print axioms LeanMultisig.Program.Verify.borsh_readU8_pure
+#print axioms LeanMultisig.Program.Verify.borsh_readU32_pure
+#print axioms LeanMultisig.Program.Verify.borsh_readU64_pure
+#print axioms LeanMultisig.Program.Verify.borsh_readOptionPubkey_pure
+#print axioms LeanMultisig.Program.Verify.isZero32_pure
+#print axioms LeanMultisig.Program.Verify.borsh_readU8_spec
+#print axioms LeanMultisig.Program.Verify.borsh_readU32_spec
+#print axioms LeanMultisig.Program.Verify.borsh_readU64_spec
+#print axioms LeanMultisig.Program.Verify.core_entrypoint_requires_8_bytes
+#print axioms LeanMultisig.Program.Verify.full_entrypoint_requires_8_bytes
+#print axioms LeanMultisig.Program.Verify.proposalActivate_requires_accounts

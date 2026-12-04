@@ -17,3 +17,4 @@ import LeanMultisig.Program.SpendingLimitIx
 import LeanMultisig.Program.TransactionBufferIx
 import LeanMultisig.Program.CoreEntrypoint
 import LeanMultisig.Program.Entrypoint
+import LeanMultisig.Program.Verify
