@@ -81,3 +81,17 @@ import LeanMultisig
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_rejects_short_ix
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_requires_8_bytes
 #print axioms LeanMultisig.Geppetto.Verify.multisig_header_size_eq
+#print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_multisigCreateV2_requires_uninit
+#print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_proposalActivate_enforces_handler
+#print axioms LeanMultisig.Effects.VaultExec.verifyLookupsLoop_first_lut_bound
+#print axioms LeanMultisig.Effects.VaultExec.buildCpiAccounts_first_protects_writable
+#print axioms LeanMultisig.Model.Refinement.proposalActivate_wire_refines_model
+#print axioms LeanMultisig.Model.Refinement.vaultTransactionExecute_wire_refines_model
+#print axioms LeanMultisig.Program.Verify.multisigRemoveSpendingLimit_requires_valid_sl
+#print axioms LeanMultisig.Program.Verify.allocateAndAssignPda_requires_uninit_prestate
+#print axioms LeanMultisig.Program.Verify.multisigCreateV2_requires_uninit
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_writable_bound_at
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_all_writable_bound
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_signer_bound_at
+#print axioms LeanMultisig.Program.Verify.validateMsgAccounts_all_signers_bound
+#print axioms LeanMultisig.Program.Verify.proposalActivate_enforces_draft_nonstale_and_activates

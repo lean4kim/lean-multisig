@@ -13,6 +13,7 @@
     `sysInvokeSignedC`.
 -/
 import LeanSVM
+import LeanSVM.Verify
 import LeanMultisig.Wire.Discriminators
 import LeanMultisig.Wire.Errors
 import LeanMultisig.Wire.Seeds
@@ -502,5 +503,131 @@ structure ValidatedVaultExecution where
     numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs (1 + ephemLen.toUInt64)
     (AccountView.keyPtr proposal) (AccountView.keyPtr multisig) protTxKeyPtr protExtraKeyPtr
     signersArrPtr cpiBuf (AccountView.dataPtr proposal) now isBatch batchPtr nextExecIdx batchSize
+
+/-! ### Formal Security Specs for `VaultExec` -/
+
+/-- Any successful `verifyLookupsLoop` with `0 < numLookups` validates the first LUT's
+    `AddressLookupTab1e` program owner (`lutProg0`), pubkey against `txPtr + off`, and `dataLen ≥ 56`. -/
+theorem verifyLookupsLoop_first_lut_bound
+    (txPtr txLen off numLookups lutAccsPtr msgAccsPtr wCur rCur : UInt64)
+    (s s' : SvmState) (hpos : 0 < numLookups)
+    (h : verifyLookupsLoop txPtr txLen off 0 numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s') :
+    let lutAcc := s.readU64 lutAccsPtr
+    LeanSVM.Verify.readPubkey s (AccountView.keyPtr lutAcc) = LeanSVM.Verify.readPubkey s (txPtr + off) ∧
+    s.readU64 (AccountView.ownerPtr lutAcc) = lutProg0 ∧
+    56 ≤ s.readU64 (lutAcc + ABI.accDataLenOffset) := by
+  unfold verifyLookupsLoop at h
+  simp only [hpos, ↓reduceDIte, bind, SolanaM.bind, LeanSVM.rawLoadU64, UInt64.zero_mul,
+    UInt64.add_zero] at h
+  cases ho : checkLutProgramOwner (AccountView.ownerPtr (s.readU64 lutAccsPtr)) s with
+  | err e st => rw [ho] at h; cases h
+  | ok ownerOk s1 =>
+      have hs1 : s1 = s := by
+        unfold checkLutProgramOwner at ho
+        dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, LeanSVM.rawLoadU64] at ho
+        cases ho; rfl
+      rw [hs1] at ho; rw [ho] at h; dsimp only [SolanaM.require] at h
+      by_cases hown : ownerOk = true
+      · simp only [hown, ↓reduceIte, SolanaM.pure] at h
+        cases hk : pubkeyEq (AccountView.keyPtr (s.readU64 lutAccsPtr)) (txPtr + off) s with
+        | err e st => rw [hk] at h; cases h
+        | ok eqKey s2 =>
+            have hs2 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hk
+            rw [hs2] at hk; rw [hk] at h; dsimp only [SolanaM.require] at h
+            by_cases heq : eqKey = true
+            · simp only [heq, ↓reduceIte, SolanaM.pure, AccountView.dataLen, LeanSVM.rawLoadU64] at h
+              by_cases hlen : 56 ≤ s.readU64 (s.readU64 lutAccsPtr + ABI.accDataLenOffset)
+              · have hKey : LeanSVM.Verify.readPubkey s (AccountView.keyPtr (s.readU64 lutAccsPtr)) =
+                    LeanSVM.Verify.readPubkey s (txPtr + off) := by
+                  have hiff := ((LeanSVM.Verify.pubkeyEq_ok_iff _ _ eqKey s s).mp hk).1
+                  rw [heq] at hiff
+                  exact of_decide_eq_true hiff.symm
+                have hLut0 : s.readU64 (AccountView.ownerPtr (s.readU64 lutAccsPtr)) = lutProg0 := by
+                  unfold checkLutProgramOwner at ho
+                  dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, LeanSVM.rawLoadU64] at ho
+                  cases ho
+                  simp only [Bool.and_eq_true, beq_iff_eq] at hown
+                  exact hown.1.1.1
+                exact ⟨hKey, hLut0, hlen⟩
+              · simp only [hlen, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+            · simp only [heq, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+      · simp only [hown, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+/-- `buildCpiAccounts` rejects any writable CPI account whose pubkey aliases `proposal`,
+    `multisig`, or `txAcc` (and `protExtraKeyPtr` when non-zero). -/
+theorem buildCpiAccounts_first_protects_writable
+    (ixAccIdxsPtr : Ptr) (numIxAccs numKeys totalWritableLookups : UInt64)
+    (numSigners numWritableSigned numWritableUnsigned : UInt8)
+    (msgAccsPtr : Ptr) (numMsgAccs : UInt64)
+    (protPropKeyPtr protMsKeyPtr protTxKeyPtr protExtraKeyPtr : Ptr)
+    (metasPtr infosPtr : Ptr) (s s' : SvmState)
+    (hpos : 0 < numIxAccs)
+    (h : buildCpiAccounts ixAccIdxsPtr numIxAccs numKeys totalWritableLookups
+          numSigners numWritableSigned numWritableUnsigned msgAccsPtr numMsgAccs
+          protPropKeyPtr protMsKeyPtr protTxKeyPtr protExtraKeyPtr metasPtr infosPtr 0 s = .ok () s') :
+    let accIdx := s.readU8 ixAccIdxsPtr
+    accIdx.toUInt64 < numMsgAccs ∧
+    let acc := s.readU64 (msgAccsPtr + accIdx.toUInt64 * 8)
+    let isStatic := accIdx.toUInt64 < numKeys
+    let isWritable : UInt8 :=
+      if isStatic then
+        if accIdx < numSigners then if accIdx < numWritableSigned then 1 else 0
+        else if accIdx - numSigners < numWritableUnsigned then 1 else 0
+      else if accIdx.toUInt64 < numKeys + totalWritableLookups then 1 else 0
+    (isWritable = 1 →
+      LeanSVM.Verify.readPubkey s (AccountView.keyPtr acc) ≠ LeanSVM.Verify.readPubkey s protPropKeyPtr ∧
+      LeanSVM.Verify.readPubkey s (AccountView.keyPtr acc) ≠ LeanSVM.Verify.readPubkey s protMsKeyPtr ∧
+      LeanSVM.Verify.readPubkey s (AccountView.keyPtr acc) ≠ LeanSVM.Verify.readPubkey s protTxKeyPtr) := by
+  unfold buildCpiAccounts at h
+  simp only [hpos, ↓reduceDIte, bind, SolanaM.bind, LeanSVM.rawLoadU8, LeanSVM.rawLoadU64,
+    UInt64.add_zero, SolanaM.require] at h
+  by_cases hidx : (s.readU8 ixAccIdxsPtr).toUInt64 < numMsgAccs
+  · simp only [hidx, decide_true, ↓reduceIte, SolanaM.pure] at h
+    refine ⟨hidx, fun hwr => ?_⟩
+    simp only [hwr, beq_self_eq_true, ↓reduceIte] at h
+    dsimp only [SolanaM.bind] at h
+    cases hp : pubkeyEq (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8)))
+        protPropKeyPtr s with
+    | err e st => rw [hp] at h; cases h
+    | ok eqP s1 =>
+        have hs1 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hp
+        rw [hs1] at hp; rw [hp] at h; dsimp only [SolanaM.require] at h
+        by_cases hep : (!eqP) = true
+        · simp only [hep, ↓reduceIte, SolanaM.pure] at h
+          cases hm : pubkeyEq (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8)))
+              protMsKeyPtr s with
+          | err e st => rw [hm] at h; cases h
+          | ok eqM s2 =>
+              have hs2 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hm
+              rw [hs2] at hm; rw [hm] at h; dsimp only [SolanaM.require] at h
+              by_cases hem : (!eqM) = true
+              · simp only [hem, ↓reduceIte, SolanaM.pure] at h
+                cases ht : pubkeyEq (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8)))
+                    protTxKeyPtr s with
+                | err e st => rw [ht] at h; cases h
+                | ok eqT s3 =>
+                    have hs3 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) ht
+                    rw [hs3] at ht; rw [ht] at h; dsimp only [SolanaM.require] at h
+                    by_cases het : (!eqT) = true
+                    · have hneP : LeanSVM.Verify.readPubkey s (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8))) ≠
+                          LeanSVM.Verify.readPubkey s protPropKeyPtr := by
+                        have hiff := ((LeanSVM.Verify.pubkeyEq_ok_iff _ _ eqP s s).mp hp).1
+                        have hf : eqP = false := by simpa using hep
+                        intro heq; simp [heq] at hiff; rw [hiff] at hf; cases hf
+                      have hneM : LeanSVM.Verify.readPubkey s (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8))) ≠
+                          LeanSVM.Verify.readPubkey s protMsKeyPtr := by
+                        have hiff := ((LeanSVM.Verify.pubkeyEq_ok_iff _ _ eqM s s).mp hm).1
+                        have hf : eqM = false := by simpa using hem
+                        intro heq; simp [heq] at hiff; rw [hiff] at hf; cases hf
+                      have hneT : LeanSVM.Verify.readPubkey s (AccountView.keyPtr (s.readU64 (msgAccsPtr + (s.readU8 ixAccIdxsPtr).toUInt64 * 8))) ≠
+                          LeanSVM.Verify.readPubkey s protTxKeyPtr := by
+                        have hiff := ((LeanSVM.Verify.pubkeyEq_ok_iff _ _ eqT s s).mp ht).1
+                        have hf : eqT = false := by simpa using het
+                        intro heq; simp [heq] at hiff; rw [hiff] at hf; cases hf
+                      exact ⟨hneP, hneM, hneT⟩
+                    · simp only [het, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+              · simp only [hem, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+        · simp only [hep, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+  · simp only [hidx, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
 
 end LeanMultisig.Effects.VaultExec

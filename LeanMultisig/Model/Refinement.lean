@@ -214,4 +214,71 @@ theorem cpiAccountBound_sound
     · simp [hw] at hnw
     · exact ho
 
+/-! ### 6. Wire-to-Model Transition Refinement (`proposalActivate`, `vaultTransactionExecute`) -/
+
+/-- Wire-to-model refinement for `proposal_activate`:
+    when `wm` and `wp` relate to `m` and `p`, `memKey` is a member with wire `initiate` bit set,
+    `wp.statusTag = statusDraft`, and `wp.txIndex > wm.staleTxIndex`, the abstract model transition
+    `proposalActivate` succeeds and relates to the updated `statusActive` wire snapshot. -/
+theorem proposalActivate_wire_refines_model
+    (wm : MultisigWireSnapshot) (m : Multisig)
+    (wp : ProposalWireSnapshot) (p : Proposal)
+    (memKey : Pubkey) (mask : UInt8) (now : Int)
+    (hmRel : MultisigStateRel wm m) (hpRel : ProposalStateRel wp p)
+    (hMem : m.findMember memKey = some { key := memKey, permissions := decodePermissions mask })
+    (hInit : (mask &&& 1) != 0)
+    (hDraft : wp.statusTag = ProposalAcc.statusDraft)
+    (hFresh : wp.txIndex > wm.staleTxIndex) :
+    ∃ p',
+      LeanMultisig.Model.proposalActivate m p memKey now = .ok p' ∧
+      ProposalStateRel { wp with statusTag := ProposalAcc.statusActive } p' := by
+  have hIsMem : m.isMember memKey = true := by
+    simp [Multisig.isMember, hMem]
+  have hHasInit : m.memberHasPermission memKey .initiate = true := by
+    simp [Multisig.memberHasPermission, hMem, ← wire_initiate_bit mask, hInit]
+  have hNotStale : ¬ (p.transactionIndex ≤ m.staleTransactionIndex) := by
+    rcases hmRel with ⟨_, _, hst, _⟩
+    rcases hpRel with ⟨_, htx, _⟩
+    omega
+  rcases hpRel with ⟨hms, htx, hst, hap, hrj, hcn⟩
+  rw [hDraft] at hst
+  cases hpst : p.status with
+  | draft ts =>
+      refine ⟨{ p with status := .active now }, ?_, ?_⟩
+      · simp [LeanMultisig.Model.proposalActivate, hIsMem, hHasInit, hNotStale, hpst]
+      · exact ⟨hms, htx, rfl, hap, hrj, hcn⟩
+  | active _ | rejected _ | approved _ | executing | executed _ | cancelled _ =>
+      simp [hpst, encodeStatusTag, ProposalAcc.statusDraft, ProposalAcc.statusActive,
+        ProposalAcc.statusRejected, ProposalAcc.statusApproved, ProposalAcc.statusExecuting,
+        ProposalAcc.statusExecuted, ProposalAcc.statusCancelled] at hst
+
+/-- Wire-to-model refinement for `vault_transaction_execute` (including stale-approved parity):
+    when `wm` and `wp` relate to `m` and `p`, `memKey` is a member with wire `execute` bit set,
+    `wp.statusTag = statusApproved`, and `now - approvedTs ≥ m.timeLock`, the abstract model
+    transition `vaultTransactionExecute` succeeds (even if `wp.txIndex ≤ wm.staleTxIndex`)
+    and relates to the updated `statusExecuted` wire snapshot. -/
+theorem vaultTransactionExecute_wire_refines_model
+    (wm : MultisigWireSnapshot) (m : Multisig)
+    (wp : ProposalWireSnapshot) (p : Proposal)
+    (memKey : Pubkey) (mask : UInt8) (approvedTs now : Int)
+    (_hmRel : MultisigStateRel wm m) (hpRel : ProposalStateRel wp p)
+    (hMem : m.findMember memKey = some { key := memKey, permissions := decodePermissions mask })
+    (hExec : (mask &&& 4) != 0)
+    (hStatus : p.status = .approved approvedTs)
+    (_hApprovedTag : wp.statusTag = ProposalAcc.statusApproved)
+    (hTimeLock : now - approvedTs ≥ Int.ofNat m.timeLock) :
+    ∃ p',
+      LeanMultisig.Model.vaultTransactionExecute m p memKey now = .ok p' ∧
+      ProposalStateRel { wp with statusTag := ProposalAcc.statusExecuted } p' := by
+  have hIsMem : m.isMember memKey = true := by
+    simp [Multisig.isMember, hMem]
+  have hHasExec : m.memberHasPermission memKey .execute = true := by
+    simp [Multisig.memberHasPermission, hMem, ← wire_execute_bit mask, hExec]
+  have hTl : ¬ (now - approvedTs < Int.ofNat m.timeLock) := by omega
+  rcases hpRel with ⟨hms, htx, _, hap, hrj, hcn⟩
+  refine ⟨{ p with status := .executed now }, ?_, ?_⟩
+  · simp [LeanMultisig.Model.vaultTransactionExecute, hIsMem, hHasExec, hStatus]
+    omega
+  · exact ⟨hms, htx, rfl, hap, hrj, hcn⟩
+
 end LeanMultisig.Model.Refinement

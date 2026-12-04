@@ -6,6 +6,7 @@ import LeanSVM
 import Geppetto
 import LeanMultisig.Geppetto.Accounts
 import LeanMultisig.Geppetto.CoreEntrypoint
+import LeanMultisig.Program.Verify
 
 open LeanSVM
 open LeanSVM.Verify
@@ -75,5 +76,78 @@ theorem core_entrypoint_requires_8_bytes (input : Ptr) (s s1 s' : SvmState)
       ⟨code, sErr, herr⟩
     rw [herr] at h
     cases h
+
+/-- `LeanMultisig.Geppetto.Core.entrypoint` dispatched to `ixMultisigCreateV2`
+    enforces `LeanMultisig.Program.Verify.multisigCreateV2_requires_uninit`
+    (after `lazyHeader` and `splitTag8` succeed). -/
+theorem core_entrypoint_multisigCreateV2_requires_uninit
+    (input : Ptr) (s s1 s2 s' : SvmState)
+    (numAccs : UInt64) (a0 ixPtr ixLen progId : Ptr)
+    (disc payloadPtr payloadLen : UInt64)
+    (hHdr : Geppetto.Entrypoint.lazyHeader input s = .ok (numAccs, a0, ixPtr, ixLen, progId) s1)
+    (hTag : Geppetto.Entrypoint.splitTag8 ixPtr ixLen s1 = .ok (disc, payloadPtr, payloadLen) s2)
+    (hDisc : disc = LeanMultisig.Wire.Discriminators.ixMultisigCreateV2)
+    (h : LeanMultisig.Geppetto.Core.entrypoint input s = .ok () s') :
+    ∃ sReq,
+      Geppetto.require (numAccs ≥ 6) ProgramError.notEnoughAccountKeys s2 = .ok PUnit.unit sReq ∧
+      LeanMultisig.Program.ConfigIx.multisigCreateV2 a0 progId ixPtr ixLen (enforceFee := false) sReq = .ok () s' := by
+  unfold LeanMultisig.Geppetto.Core.entrypoint at h
+  dsimp only [Bind.bind, SolanaM.bind] at h
+  rw [hHdr] at h
+  dsimp only at h
+  rw [hTag] at h
+  dsimp only at h
+  have hd : (disc == LeanMultisig.Wire.Discriminators.ixMultisigCreateV2) = true := by
+    simp [hDisc]
+  simp only [hd, ↓reduceIte] at h
+  dsimp only [Bind.bind, SolanaM.bind] at h
+  cases hReq : Geppetto.require (numAccs ≥ 6) ProgramError.notEnoughAccountKeys s2 with
+  | err _ _ => rw [hReq] at h; cases h
+  | ok u sReq =>
+    cases u
+    rw [hReq] at h
+    exact ⟨sReq, rfl, h⟩
+
+/-- `LeanMultisig.Geppetto.Core.entrypoint` dispatched to `ixProposalActivate`
+    reaches `ProposalIx.proposalActivate` (and thus enforces
+    `LeanMultisig.Program.Verify.proposalActivate_enforces_draft_nonstale_and_activates`). -/
+theorem core_entrypoint_proposalActivate_enforces_handler
+    (input : Ptr) (s s1 s2 s' : SvmState)
+    (numAccs : UInt64) (a0 ixPtr ixLen progId : Ptr)
+    (disc payloadPtr payloadLen : UInt64)
+    (hHdr : Geppetto.Entrypoint.lazyHeader input s = .ok (numAccs, a0, ixPtr, ixLen, progId) s1)
+    (hTag : Geppetto.Entrypoint.splitTag8 ixPtr ixLen s1 = .ok (disc, payloadPtr, payloadLen) s2)
+    (hDisc : disc = LeanMultisig.Wire.Discriminators.ixProposalActivate)
+    (h : LeanMultisig.Geppetto.Core.entrypoint input s = .ok () s') :
+    ∃ sReq1 sReq2,
+      Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys s2 = .ok PUnit.unit sReq1 ∧
+      Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError sReq1 = .ok PUnit.unit sReq2 ∧
+      LeanMultisig.Program.ProposalIx.proposalActivate a0 progId sReq2 = .ok () s' := by
+  unfold LeanMultisig.Geppetto.Core.entrypoint at h
+  dsimp only [Bind.bind, SolanaM.bind] at h
+  rw [hHdr] at h
+  dsimp only at h
+  rw [hTag] at h
+  dsimp only at h
+  have hd1 : (disc == LeanMultisig.Wire.Discriminators.ixMultisigCreateV2) = false := by
+    rw [hDisc]; decide
+  have hd2 : (disc == LeanMultisig.Wire.Discriminators.ixProposalCreate) = false := by
+    rw [hDisc]; decide
+  have hd3 : (disc == LeanMultisig.Wire.Discriminators.ixProposalActivate) = true := by
+    simp [hDisc]
+  simp only [hd1, hd2, hd3, Bool.false_eq_true, ↓reduceIte] at h
+  dsimp only [Bind.bind, SolanaM.bind] at h
+  cases hReq1 : Geppetto.require (numAccs ≥ 3) ProgramError.notEnoughAccountKeys s2 with
+  | err _ _ => rw [hReq1] at h; cases h
+  | ok u1 sReq1 =>
+    cases u1
+    rw [hReq1] at h
+    dsimp only at h
+    cases hReq2 : Geppetto.require (ixLen == 8) LeanSVM.Err.borshIoError sReq1 with
+    | err _ _ => rw [hReq2] at h; cases h
+    | ok u2 sReq2 =>
+      cases u2
+      rw [hReq2] at h
+      exact ⟨sReq1, sReq2, rfl, hReq2, h⟩
 
 end LeanMultisig.Geppetto.Verify
