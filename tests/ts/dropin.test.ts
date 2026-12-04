@@ -1139,6 +1139,191 @@ async function main() {
   assert.equal(svm.getAccount(addr(txBuf2Pda)).exists, false);
   console.log("[PASS] @sqds/multisig TransactionBuffer (create, extend, createFromBuffer, execute, close)");
 
+  // 9. Autonomous ConfigAction::{Add,Remove}SpendingLimit + SPL Token spendingLimitUse
+  const TOKEN_PROGRAM_ID = new PublicKey(
+    "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
+  );
+  const ASSOCIATED_TOKEN_PROGRAM_ID = new PublicKey(
+    "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"
+  );
+  const getAta = (mint: PublicKey, owner: PublicKey) =>
+    PublicKey.findProgramAddressSync(
+      [owner.toBuffer(), TOKEN_PROGRAM_ID.toBuffer(), mint.toBuffer()],
+      ASSOCIATED_TOKEN_PROGRAM_ID
+    )[0];
+
+  const splMint = Keypair.generate().publicKey;
+  const mintData = Buffer.alloc(82);
+  mintData.writeUInt32LE(1, 0); // mintAuthorityOption = Some
+  alice.publicKey.toBuffer().copy(mintData, 4);
+  mintData.writeBigUInt64LE(1_000_000_000n, 36); // supply
+  mintData.writeUInt8(6, 44); // decimals = 6
+  mintData.writeUInt8(1, 45); // isInitialized = true
+  svm.setAccount({
+    address: addr(splMint),
+    lamports: 10_000_000n as never,
+    data: new Uint8Array(mintData),
+    executable: false,
+    programAddress: addr(TOKEN_PROGRAM_ID),
+    space: BigInt(mintData.length),
+  });
+
+  const makeTokenAcc = (pk: PublicKey, owner: PublicKey, amount: bigint) => {
+    const d = Buffer.alloc(165);
+    splMint.toBuffer().copy(d, 0);
+    owner.toBuffer().copy(d, 32);
+    d.writeBigUInt64LE(amount, 64);
+    d.writeUInt8(1, 108); // AccountState::Initialized
+    svm.setAccount({
+      address: addr(pk),
+      lamports: 10_000_000n as never,
+      data: new Uint8Array(d),
+      executable: false,
+      programAddress: addr(TOKEN_PROGRAM_ID),
+      space: BigInt(d.length),
+    });
+  };
+
+  const splDest = Keypair.generate().publicKey;
+  const vaultAta = getAta(splMint, vaultPda);
+  const destAta = getAta(splMint, splDest);
+  makeTokenAcc(vaultAta, vaultPda, 1_000_000n);
+  makeTokenAcc(destAta, splDest, 0n);
+
+  const autoSlCreateKey = Keypair.generate().publicKey;
+  const [autoSlPda] = multisig.getSpendingLimitPda({
+    multisigPda,
+    createKey: autoSlCreateKey,
+  });
+
+  const txIndex7 = 7n;
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.configTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex7,
+        creator: alice.publicKey,
+        actions: [
+          {
+            __kind: "AddSpendingLimit",
+            createKey: autoSlCreateKey,
+            vaultIndex: 0,
+            mint: splMint,
+            amount: 500_000n,
+            period: multisig.generated.Period.OneTime,
+            members: [bob.publicKey],
+            destinations: [splDest],
+          },
+        ],
+      }),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex7,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex7,
+      }),
+    ],
+    "configTx(7) AddSpendingLimit"
+  );
+
+  const clkSpl = svm.getClock();
+  clkSpl.unixTimestamp += 6n;
+  svm.setClock(clkSpl);
+  const execAddSlIx = multisig.instructions.configTransactionExecute({
+    multisigPda,
+    member: alice.publicKey,
+    transactionIndex: txIndex7,
+    rentPayer: alice.publicKey,
+  });
+  execAddSlIx.keys.push({
+    pubkey: autoSlPda,
+    isSigner: false,
+    isWritable: true,
+  });
+  sendIx(svm, alice, [], [execAddSlIx], "exec configTx(7) AddSpendingLimit");
+
+  sendIx(
+    svm,
+    bob,
+    [],
+    [
+      multisig.instructions.spendingLimitUse({
+        multisigPda,
+        member: bob.publicKey,
+        spendingLimit: autoSlPda,
+        mint: splMint,
+        vaultIndex: 0,
+        amount: 250_000,
+        decimals: 6,
+        destination: splDest,
+      }),
+    ],
+    "SPL spendingLimitUse"
+  );
+  const destAtaAcc = svm.getAccount(addr(destAta));
+  assert.equal(destAtaAcc.exists, true);
+  assert.equal(
+    Buffer.from(destAtaAcc.data).readBigUInt64LE(64),
+    250_000n,
+    "SPL destAta received 250,000 tokens"
+  );
+
+  // RemoveSpendingLimit via autonomous ConfigTransaction
+  const txIndex8 = 8n;
+  sendIx(
+    svm,
+    alice,
+    [],
+    [
+      multisig.instructions.configTransactionCreate({
+        multisigPda,
+        transactionIndex: txIndex8,
+        creator: alice.publicKey,
+        actions: [
+          {
+            __kind: "RemoveSpendingLimit",
+            spendingLimit: autoSlPda,
+          },
+        ],
+      }),
+      multisig.instructions.proposalCreate({
+        multisigPda,
+        creator: alice.publicKey,
+        transactionIndex: txIndex8,
+      }),
+      multisig.instructions.proposalApprove({
+        multisigPda,
+        member: alice.publicKey,
+        transactionIndex: txIndex8,
+      }),
+    ],
+    "configTx(8) RemoveSpendingLimit"
+  );
+  const clkSpl2 = svm.getClock();
+  clkSpl2.unixTimestamp += 6n;
+  svm.setClock(clkSpl2);
+  const execRemSlIx = multisig.instructions.configTransactionExecute({
+    multisigPda,
+    member: alice.publicKey,
+    transactionIndex: txIndex8,
+    rentPayer: alice.publicKey,
+  });
+  execRemSlIx.keys.push({
+    pubkey: autoSlPda,
+    isSigner: false,
+    isWritable: true,
+  });
+  sendIx(svm, alice, [], [execRemSlIx], "exec configTx(8) RemoveSpendingLimit");
+  assert.equal(svm.getAccount(addr(autoSlPda)).exists, false);
+  console.log("[PASS] @sqds/multisig Autonomous ConfigAction::{Add,Remove}SpendingLimit + SPL TransferChecked");
+
   console.log("\nAll @sqds/multisig TypeScript drop-in tests PASSED!");
 }
 

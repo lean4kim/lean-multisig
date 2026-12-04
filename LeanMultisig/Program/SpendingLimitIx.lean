@@ -65,7 +65,7 @@ decreasing_by
   rw [UInt8.toNat_sub_of_le _ _ (UInt8.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-@[noinline] private def findSpendingLimitBump
+@[noinline] def findSpendingLimitBump
     (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
   let buf ← stackAlloc 192
   rawStoreU64 buf Seeds.tagMultisig
@@ -83,7 +83,7 @@ decreasing_by
   Seeds.writeShaSlice slices 6 (buf + 23) 21
   findSlBumpLoop expectedKeyPtr progIdPtr buf 255
 
-@[noinline] private def initSpendingLimitPda
+@[noinline] def initSpendingLimitPda
     (sysProg rentPayer slAcc multisig : AccountView)
     (createKeyPtr progId : Ptr) (space : UInt64) (slBump : UInt8) : SolanaM Unit := do
   let sbuf ← stackAlloc 112
@@ -119,7 +119,7 @@ decreasing_by
   rw [UInt64.toNat_sub_of_le _ _ (UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
   omega
 
-private def sortKeysLoop (base : Ptr) (i n : UInt64) : SolanaM Unit := do
+def sortKeysLoop (base : Ptr) (i n : UInt64) : SolanaM Unit := do
   if h : i < n then
     insertionSortKeysStep base i
     sortKeysLoop base (i + 1) n
@@ -135,7 +135,7 @@ decreasing_by
     rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
   omega
 
-private def checkNoDupSortedKeys (base : Ptr) (i limit : UInt64) : SolanaM Unit := do
+def checkNoDupSortedKeys (base : Ptr) (i limit : UInt64) : SolanaM Unit := do
   if h : i < limit then
     let eq ← pubkeyEq (base + i * 32) (base + (i + 1) * 32)
     SolanaM.require (!eq) Errors.duplicateMember

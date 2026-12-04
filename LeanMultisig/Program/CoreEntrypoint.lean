@@ -42,7 +42,7 @@ def entrypoint (input : Ptr) : SolanaM Unit := do
     ConfigIx.configTransactionCreate a0 progId ix.ptr ix.len
   else if disc == Discriminators.ixConfigTransactionExecute then
     SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
-    ConfigIx.configTransactionExecute a0 progId
+    ConfigIx.configTransactionExecute input a0 progId
   else if disc == Discriminators.ixVaultTransactionCreate then
     SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
     VaultIx.vaultTransactionCreate a0 progId ix.ptr ix.len
