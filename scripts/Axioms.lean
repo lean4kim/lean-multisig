@@ -6,8 +6,6 @@
 -/
 import LeanMultisig
 
-#print axioms LeanMultisig.Program.entrypoint_succeeds
-
 #print axioms LeanMultisig.Model.Proofs.checkInvariant_sound
 #print axioms LeanMultisig.Model.Proofs.multisigCreate_valid
 #print axioms LeanMultisig.Model.Proofs.cutoff_pos

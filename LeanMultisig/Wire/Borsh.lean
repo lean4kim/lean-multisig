@@ -89,16 +89,26 @@ open LeanSVM
     let (pkPtr, off2) ← readPubkeyPtr base len off1 err
     return (true, pkPtr, off2)
 
-/-- Compare two 32-byte Pubkeys lexicographically (`-1` if `a < b`, `0` if `a == b`, `1` if `a > b`).
-    Matches Rust `[u8; 32]::Ord` so binary search and sorted insertion match Squads v4 bit-for-bit. -/
-@[noinline] def pubkeyCmp (a b : Ptr) : SolanaM Int64 := do
-  let mut i : UInt64 := 0
-  while i < 32 do
+private def pubkeyCmpLoop (a b i : Ptr) : SolanaM UInt8 := do
+  if h : i < 32 then
     let ba ← rawLoadU8 (a + i)
     let bb ← rawLoadU8 (b + i)
-    if ba < bb then return -1
-    if ba > bb then return 1
-    i := i + 1
-  return 0
+    if ba < bb then return 1 -- lt
+    if ba > bb then return 2 -- gt
+    pubkeyCmpLoop a b (i + 1)
+  else
+    return 0 -- eq
+termination_by 32 - i.toNat
+decreasing_by
+  have hlt : i.toNat < 32 := UInt64.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt64).toNat = 1 := rfl
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+  omega
+
+/-- Compare two 32-byte Pubkeys lexicographically (`0` if `a == b`, `1` if `a < b`, `2` if `a > b`).
+    Matches Rust `[u8; 32]::Ord` so binary search and sorted insertion match Squads v4 bit-for-bit. -/
+@[noinline] def pubkeyCmp (a b : Ptr) : SolanaM UInt8 :=
+  pubkeyCmpLoop a b 0
 
 end LeanMultisig.Wire.Borsh

@@ -69,26 +69,56 @@ abbrev memberSize          : UInt64 := 33
 /-- Offset of `members[0]` given `bumpOff`. -/
 @[inline] def membersDataOff (bumpOff : UInt64) : UInt64 := bumpOff + 5
 
-/-- Binary-search `members` for `memberKeyPtr` in-place. Returns `(found, idx, mask)`. -/
-@[noinline] def findMember
-    (acc : AccountView) (bumpOff : UInt64) (memberKeyPtr : Ptr) : SolanaM (Bool × UInt32 × UInt8) := do
-  let dPtr := AccountView.dataPtr acc
-  let count ← rawLoadU32 (dPtr + membersLenOff bumpOff)
-  let base := dPtr + membersDataOff bumpOff
-  let mut lo : UInt32 := 0
-  let mut hi : UInt32 := count
-  while lo < hi do
+private def findMemberLoop
+    (base memberKeyPtr : Ptr) (lo hi : UInt32) (fuel : UInt32) : SolanaM (Bool × UInt32 × UInt8) := do
+  if h : fuel == 0 || lo ≥ hi then return (false, lo, 0)
+  else
     let mid := lo + ((hi - lo) >>> 1)
     let mPtr := base + mid.toUInt64 * memberSize
     let cmp ← Borsh.pubkeyCmp mPtr memberKeyPtr
     if cmp == 0 then
       let mask ← rawLoadU8 (mPtr + 32)
       return (true, mid, mask)
-    else if cmp < 0 then
-      lo := mid + 1
+    else if cmp == 1 then
+      findMemberLoop base memberKeyPtr (mid + 1) hi (fuel - 1)
     else
-      hi := mid
-  return (false, lo, 0)
+      findMemberLoop base memberKeyPtr lo mid (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  all_goals
+    have hne : fuel ≠ 0 := by intro h0; simp [h0] at h
+    have h1 : (1 : UInt32).toNat = 1 := rfl
+    have hpos : 0 < fuel.toNat := by
+      have hnz : fuel.toNat ≠ 0 := fun hz => hne (UInt32.toNat_inj.mp (by rw [hz]; rfl))
+      omega
+    change (fuel - 1).toNat < fuel.toNat
+    rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+    omega
+
+/-- Binary-search `members` for `memberKeyPtr` in-place. Returns `(found, idx, mask)`. -/
+@[noinline] def findMember
+    (acc : AccountView) (bumpOff : UInt64) (memberKeyPtr : Ptr) : SolanaM (Bool × UInt32 × UInt8) := do
+  let dPtr := AccountView.dataPtr acc
+  let count ← rawLoadU32 (dPtr + membersLenOff bumpOff)
+  let base := dPtr + membersDataOff bumpOff
+  findMemberLoop base memberKeyPtr 0 count 32
+
+private def countWithPermLoop
+    (base : Ptr) (permBit : UInt8) (i count n : UInt32) : SolanaM UInt32 := do
+  if h : i < count then
+    let mask ← rawLoadU8 (base + i.toUInt64 * memberSize + 32)
+    let n' := if (mask &&& permBit) != 0 then n + 1 else n
+    countWithPermLoop base permBit (i + 1) count n'
+  else
+    return n
+termination_by count.toNat - i.toNat
+decreasing_by
+  have hlt : i.toNat < count.toNat := UInt32.lt_iff_toNat_lt.mp h
+  have h1 : (1 : UInt32).toNat = 1 := rfl
+  have hsz : count.toNat < UInt32.size := count.toBitVec.isLt
+  have hadd : (i + 1).toNat = i.toNat + 1 := by
+    rw [UInt32.toNat_add, h1, Nat.mod_eq_of_lt (by change i.toNat + 1 < UInt32.size; omega)]
+  omega
 
 /-- Count members with `permBit` (`1 = Initiate`, `2 = Vote`, `4 = Execute`). -/
 @[noinline] def countWithPermission
@@ -96,14 +126,7 @@ abbrev memberSize          : UInt64 := 33
   let dPtr := AccountView.dataPtr acc
   let count ← rawLoadU32 (dPtr + membersLenOff bumpOff)
   let base := dPtr + membersDataOff bumpOff
-  let mut i : UInt32 := 0
-  let mut n : UInt32 := 0
-  while i < count do
-    let mask ← rawLoadU8 (base + i.toUInt64 * memberSize + 32)
-    if (mask &&& permBit) != 0 then
-      n := n + 1
-    i := i + 1
-  return n
+  countWithPermLoop base permBit 0 count 0
 
 end MultisigAcc
 
@@ -152,23 +175,36 @@ abbrev statusCancelled : UInt8 := 6
   let st ← rawLoadU8 (dPtr + offStatus)
   if st == statusExecuting then return 49 else return 57
 
+private def findKeyInVecLoop
+    (base keyPtr : Ptr) (lo hi count : UInt32) (fuel : UInt32) : SolanaM (Bool × UInt32 × UInt32) := do
+  if h : fuel == 0 || lo ≥ hi then return (false, lo, count)
+  else
+    let mid := lo + ((hi - lo) >>> 1)
+    let cmp ← Borsh.pubkeyCmp (base + mid.toUInt64 * 32) keyPtr
+    if cmp == 0 then
+      return (true, mid, count)
+    else if cmp == 1 then
+      findKeyInVecLoop base keyPtr (mid + 1) hi count (fuel - 1)
+    else
+      findKeyInVecLoop base keyPtr lo mid count (fuel - 1)
+termination_by fuel.toNat
+decreasing_by
+  all_goals
+    have hne : fuel ≠ 0 := by intro h0; simp [h0] at h
+    have h1 : (1 : UInt32).toNat = 1 := rfl
+    have hpos : 0 < fuel.toNat := by
+      have hnz : fuel.toNat ≠ 0 := fun hz => hne (UInt32.toNat_inj.mp (by rw [hz]; rfl))
+      omega
+    change (fuel - 1).toNat < fuel.toNat
+    rw [UInt32.toNat_sub_of_le _ _ (UInt32.le_iff_toNat_le.mpr (by rw [h1]; omega)), h1]
+    omega
+
 /-- Binary-search a `Vec<Pubkey>` at `vecOff` inside `dPtr`. Returns `(found, idx, vecLen)`. -/
 @[noinline] def findKeyInVec
     (dPtr vecOff keyPtr : Ptr) : SolanaM (Bool × UInt32 × UInt32) := do
   let count ← rawLoadU32 (dPtr + vecOff)
   let base := dPtr + vecOff + 4
-  let mut lo : UInt32 := 0
-  let mut hi : UInt32 := count
-  while lo < hi do
-    let mid := lo + ((hi - lo) >>> 1)
-    let cmp ← Borsh.pubkeyCmp (base + mid.toUInt64 * 32) keyPtr
-    if cmp == 0 then
-      return (true, mid, count)
-    else if cmp < 0 then
-      lo := mid + 1
-    else
-      hi := mid
-  return (false, lo, count)
+  findKeyInVecLoop base keyPtr 0 count count 32
 
 end ProposalAcc
 

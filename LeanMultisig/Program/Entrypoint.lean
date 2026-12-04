@@ -1,20 +1,55 @@
 /-
   LeanMultisig.Program.Entrypoint
-  Phase 0 bootstrap entrypoint compiled to Solana sBPF via `lean-svm`.
+  Squads v4 wire-compatible entrypoint compiled to Solana sBPF v3 via `lean-svm`.
 -/
 import LeanSVM
+import LeanMultisig.Wire.Discriminators
+import LeanMultisig.Wire.Errors
+import LeanMultisig.Program.ConfigIx
+import LeanMultisig.Program.ProposalIx
+import LeanMultisig.Program.VaultIx
 
 open LeanSVM
+open LeanMultisig.Wire
 
 namespace LeanMultisig.Program
 
-/-- Minimal Phase 0 entrypoint; dispatches Squads v4 instructions in Phase 3. -/
-def entrypoint (_input : Ptr) : SolanaM Unit :=
-  pure ()
-
-/-- Phase 0 smoke theorem: bootstrap entrypoint always succeeds and leaves VM state unchanged. -/
-theorem entrypoint_succeeds (input : Ptr) (s : SvmState) :
-    SolanaM.runEntry (entrypoint input) s = (0, s) := by
-  rfl
+/-- Dispatch incoming Anchor 8-byte instruction discriminator to Squads v4-compatible handlers. -/
+def entrypoint (input : Ptr) : SolanaM Unit := do
+  let (numAccs, a0, ix, progId) ← Input.parseIxOnly input
+  SolanaM.require (ix.len ≥ 8) Err.invalidInstructionData
+  let disc ← rawLoadU64 ix.ptr
+  if disc == Discriminators.ixMultisigCreateV2 then
+    SolanaM.require (numAccs ≥ 6) Err.notEnoughAccountKeys
+    ConfigIx.multisigCreateV2 a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProposalCreate then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    ProposalIx.proposalCreate a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixProposalActivate then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    ProposalIx.proposalActivate a0 progId
+  else if disc == Discriminators.ixProposalApprove then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    ProposalIx.proposalApprove a0 progId
+  else if disc == Discriminators.ixProposalReject then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    ProposalIx.proposalReject a0 progId
+  else if disc == Discriminators.ixProposalCancel || disc == Discriminators.ixProposalCancelV2 then
+    SolanaM.require (numAccs ≥ 3) Err.notEnoughAccountKeys
+    ProposalIx.proposalCancel a0 progId
+  else if disc == Discriminators.ixConfigTransactionCreate then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    ConfigIx.configTransactionCreate a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixConfigTransactionExecute then
+    SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    ConfigIx.configTransactionExecute a0 progId
+  else if disc == Discriminators.ixVaultTransactionCreate then
+    SolanaM.require (numAccs ≥ 5) Err.notEnoughAccountKeys
+    VaultIx.vaultTransactionCreate a0 progId ix.ptr ix.len
+  else if disc == Discriminators.ixVaultTransactionExecute then
+    SolanaM.require (numAccs ≥ 4) Err.notEnoughAccountKeys
+    VaultIx.vaultTransactionExecute input a0 progId
+  else
+    SolanaM.fail Err.invalidInstructionData
 
 end LeanMultisig.Program

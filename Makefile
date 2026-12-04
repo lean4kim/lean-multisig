@@ -1,6 +1,6 @@
 LAKE ?= $(HOME)/.elan/bin/lake
 
-build/lean_multisig.so: LeanMultisig.lean LeanMultisig/Program/Entrypoint.lean lakefile.toml lean-toolchain
+build/lean_multisig.so: LeanMultisig.lean LeanMultisig/*/*.lean lakefile.toml lean-toolchain
 	$(LAKE) build
 	mkdir -p build
 	$(LAKE) exe lean-svm build LeanMultisig.Program.Entrypoint LeanMultisig.Program.entrypoint -o build/lean_multisig.so

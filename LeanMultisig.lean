@@ -6,4 +6,8 @@ import LeanMultisig.Wire.Errors
 import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
+import LeanMultisig.Program.Helpers
+import LeanMultisig.Program.ConfigIx
+import LeanMultisig.Program.ProposalIx
+import LeanMultisig.Program.VaultIx
 import LeanMultisig.Program.Entrypoint
