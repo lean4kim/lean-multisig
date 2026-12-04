@@ -204,11 +204,9 @@ private def stepOnce (st : SimState) : IO SimState := do
             | .error _ => (stW, false)
         | some p, some .vault =>
             -- Squads v4 allows stale vault txs if already approved
-            let pNoStale := { p with transactionIndex := stW.ms.staleTransactionIndex + 1 }
-            match vaultTransactionExecute stW.ms pNoStale actor stW.now with
+            match vaultTransactionExecute stW.ms p actor stW.now with
             | .ok p' =>
-                let pRestored := { p' with transactionIndex := p.transactionIndex }
-                ({ stW with proposals := upsertProp stW.proposals txIdx pRestored }, true)
+                ({ stW with proposals := upsertProp stW.proposals txIdx p' }, true)
             | .error _ => (stW, false)
         | _, _ => (stW, false)
       IO.println s!"EXEC_TX {dt} {actorIdx} {txIdx} | {formatSnapshot st' txIdx ok}"

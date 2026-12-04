@@ -90,6 +90,9 @@ fn proposal_pda(multisig: &Address, tx_index: u64) -> (Address, u8) {
     )
 }
 
+const COMPUTE_BUDGET_ID: Address =
+    Address::from_str_const("ComputeBudget111111111111111111111111111111");
+
 fn send_ix(
     svm: &mut LiteSVM,
     payer: &Keypair,
@@ -102,8 +105,15 @@ fn send_ix(
             signers.push(s);
         }
     }
+    let mut cu_data = vec![2u8];
+    cu_data.extend_from_slice(&1_400_000u32.to_le_bytes());
+    let cu_ix = Instruction {
+        program_id: COMPUTE_BUDGET_ID,
+        accounts: vec![],
+        data: cu_data,
+    };
     let bh = svm.latest_blockhash();
-    let msg = Message::new_with_blockhash(&[ix], Some(&payer.pubkey()), &bh);
+    let msg = Message::new_with_blockhash(&[cu_ix, ix], Some(&payer.pubkey()), &bh);
     let tx = Transaction::new(&signers, msg, bh);
     match svm.send_transaction(tx) {
         Ok(meta) => Ok(meta.compute_units_consumed),
@@ -255,6 +265,7 @@ impl RunEnv {
             "step {step_id} ({op_line}): ok mismatch: actual={actual_ok} ({res:?}), oracle={exp_ok}"
         );
         let ms = self.svm.get_account(&self.multisig).unwrap();
+        assert_eq!(ms.owner, SQUADS_V4_PROGRAM_ID, "step {step_id} ({op_line}): ms owner");
         let threshold = read_u16_le(&ms.data, 72) as u64;
         let time_lock = read_u32_le(&ms.data, 74) as u64;
         let tx_index = read_u64_le(&ms.data, 78);
@@ -262,6 +273,11 @@ impl RunEnv {
         let rc_tag = ms.data[94];
         let mem_off = if rc_tag == 1 { 128 } else { 96 };
         let num_members = read_u32_le(&ms.data, mem_off) as u64;
+        assert!(
+            ms.data.len() >= mem_off + 4 + (num_members as usize) * 33,
+            "step {step_id} ({op_line}): ms data len {} < needed",
+            ms.data.len()
+        );
 
         assert_eq!(threshold, exp[1], "step {step_id} ({op_line}): threshold");
         assert_eq!(time_lock, exp[2], "step {step_id} ({op_line}): time_lock");
@@ -272,6 +288,7 @@ impl RunEnv {
         if tx_idx > 0 {
             let (prop_pda, _) = proposal_pda(&self.multisig, tx_idx);
             if let Some(prop) = self.svm.get_account(&prop_pda) {
+                assert_eq!(prop.owner, SQUADS_V4_PROGRAM_ID, "step {step_id} ({op_line}): prop owner");
                 let d = &prop.data;
                 let st = d[48] as u64;
                 let app_len = read_u32_le(d, 58) as u64;
@@ -279,6 +296,24 @@ impl RunEnv {
                 let rej_len = read_u32_le(d, rej_off) as u64;
                 let can_off = rej_off + 4 + (rej_len as usize) * 32;
                 let can_len = read_u32_le(d, can_off) as u64;
+                assert!(
+                    d.len() >= can_off + 4 + (can_len as usize) * 32,
+                    "step {step_id} ({op_line}): prop data len {} < needed",
+                    d.len()
+                );
+                let mut app_keys = Vec::with_capacity(app_len as usize);
+                for i in 0..(app_len as usize) {
+                    let k = &d[62 + i * 32..62 + (i + 1) * 32];
+                    assert!(!app_keys.contains(&k), "step {step_id} ({op_line}): duplicate approved voter");
+                    app_keys.push(k);
+                }
+                let mut rej_keys = Vec::with_capacity(rej_len as usize);
+                for i in 0..(rej_len as usize) {
+                    let k = &d[rej_off + 4 + i * 32..rej_off + 4 + (i + 1) * 32];
+                    assert!(!rej_keys.contains(&k), "step {step_id} ({op_line}): duplicate rejected voter");
+                    assert!(!app_keys.contains(&k), "step {step_id} ({op_line}): voter in both approved and rejected");
+                    rej_keys.push(k);
+                }
                 assert_eq!(st, exp[6], "step {step_id} ({op_line}): prop status");
                 assert_eq!(app_len, exp[7], "step {step_id} ({op_line}): prop approved.len");
                 assert_eq!(rej_len, exp[8], "step {step_id} ({op_line}): prop rejected.len");

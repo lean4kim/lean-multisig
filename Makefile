@@ -39,4 +39,4 @@ proofs:
 clean:
 	rm -rf build
 
-.PHONY: spec test test-ts diff-fuzz proofs clean
+.PHONY: spec test test-geppetto test-ts diff-fuzz proofs clean

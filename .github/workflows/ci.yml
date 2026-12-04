@@ -31,13 +31,16 @@ jobs:
           make proofs | tee axioms.log
           ! grep -q "sorryAx" axioms.log
 
-      - name: Build core and full sBPF binaries
+      - name: Build core, geppetto-core, and full sBPF binaries
         run: |
           make core
+          make geppetto-core
           make
 
-      - name: Run Rust LiteSVM tests
-        run: make test
+      - name: Run Rust LiteSVM tests (full & geppetto)
+        run: |
+          make test
+          make test-geppetto
 
       - name: Run @sqds/multisig TypeScript drop-in tests
         run: |
