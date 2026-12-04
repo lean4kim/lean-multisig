@@ -6,6 +6,7 @@ import {
   AccountInfo,
   AddressLookupTableAccount,
   AddressLookupTableProgram,
+  ComputeBudgetProgram,
   Connection,
   Keypair,
   LAMPORTS_PER_SOL,
@@ -98,7 +99,7 @@ function sendIx(
   const tx = new Transaction();
   tx.recentBlockhash = svm.latestBlockhash() as string;
   tx.feePayer = payer.publicKey;
-  tx.add(...ixs);
+  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ...ixs);
   tx.sign(payer, ...signers);
   const res = svm.sendTransaction(toKitTx(tx));
   if (res instanceof FailedTransactionMetadata) {
@@ -118,7 +119,7 @@ function sendIxExpectFail(
   const tx = new Transaction();
   tx.recentBlockhash = svm.latestBlockhash() as string;
   tx.feePayer = payer.publicKey;
-  tx.add(...ixs);
+  tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: 1_400_000 }), ...ixs);
   tx.sign(payer, ...signers);
   const res = svm.sendTransaction(toKitTx(tx));
   if (!(res instanceof FailedTransactionMetadata)) {
@@ -133,6 +134,7 @@ async function main() {
   const connection = makeConnectionShim(svm);
 
   const creator = Keypair.generate();
+  const programConfigInitializer = Keypair.fromSeed(new Uint8Array(32).fill(7));
   const alice = Keypair.generate();
   const bob = Keypair.generate();
   const charlie = Keypair.generate();
@@ -140,7 +142,7 @@ async function main() {
   const recipient = Keypair.generate();
   const createKey = Keypair.generate();
 
-  for (const kp of [creator, alice, bob, charlie, treasury]) {
+  for (const kp of [creator, programConfigInitializer, alice, bob, charlie, treasury]) {
     svm.airdrop(addr(kp.publicKey), BigInt(10 * LAMPORTS_PER_SOL) as never);
   }
 
@@ -149,12 +151,12 @@ async function main() {
   sendIx(
     svm,
     creator,
-    [],
+    [programConfigInitializer],
     [
       multisig.generated.createProgramConfigInitInstruction(
         {
           programConfig: programConfigPda,
-          initializer: creator.publicKey,
+          initializer: programConfigInitializer.publicKey,
         },
         {
           args: {

@@ -61,14 +61,24 @@ fn vault_pda(multisig: &Address, vault_index: u8) -> (Address, u8) {
     )
 }
 
+const COMPUTE_BUDGET_ID: Address =
+    Address::from_str_const("ComputeBudget111111111111111111111111111111");
+
 fn send_ix(
     svm: &mut LiteSVM,
     payer: &Keypair,
     signers: &[&Keypair],
     ix: Instruction,
 ) -> Result<u64, String> {
+    let mut cu_data = vec![2u8];
+    cu_data.extend_from_slice(&1_400_000u32.to_le_bytes());
+    let cu_ix = Instruction {
+        program_id: COMPUTE_BUDGET_ID,
+        accounts: vec![],
+        data: cu_data,
+    };
     let blockhash = svm.latest_blockhash();
-    let msg = Message::new(&[ix], Some(&payer.pubkey()));
+    let msg = Message::new(&[cu_ix, ix], Some(&payer.pubkey()));
     let tx = Transaction::new(signers, msg, blockhash);
     match svm.send_transaction(tx) {
         Ok(meta) => Ok(meta.compute_units_consumed),
@@ -101,6 +111,58 @@ fn main() {
     }
 
     let (program_config, _) = program_config_pda();
+    let is_full_build = !so_env.contains("core") && !so_env.contains("geppetto");
+    if is_full_build {
+        let pc_init = Keypair::new_from_array([7u8; 32]);
+        svm.airdrop(&pc_init.pubkey(), 1_000_000_000).unwrap();
+
+        // H4: Unauthorized program_config_init must be rejected
+        let mut bad_pc_init = Vec::new();
+        bad_pc_init.extend_from_slice(&disc("global", "program_config_init"));
+        bad_pc_init.extend_from_slice(creator.pubkey().as_ref());
+        bad_pc_init.extend_from_slice(&0u64.to_le_bytes());
+        bad_pc_init.extend_from_slice(treasury.pubkey().as_ref());
+        assert!(send_ix(
+            &mut svm,
+            &creator,
+            &[&creator],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(program_config, false),
+                    AccountMeta::new(creator.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: bad_pc_init,
+            },
+        )
+        .is_err());
+        println!("[PASS] H4: unauthorized program_config_init rejected");
+
+        // Initialize ProgramConfig with pinned initializer
+        let mut pc_init_data = Vec::new();
+        pc_init_data.extend_from_slice(&disc("global", "program_config_init"));
+        pc_init_data.extend_from_slice(creator.pubkey().as_ref());
+        pc_init_data.extend_from_slice(&0u64.to_le_bytes());
+        pc_init_data.extend_from_slice(treasury.pubkey().as_ref());
+        send_ix(
+            &mut svm,
+            &pc_init,
+            &[&pc_init],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new(program_config, false),
+                    AccountMeta::new(pc_init.pubkey(), true),
+                    AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+                ],
+                data: pc_init_data,
+            },
+        )
+        .expect("program_config_init failed");
+        println!("[PASS] program_config_init (pinned initializer)");
+    }
+
     let (multisig, ms_bump) = multisig_pda(&create_key.pubkey());
     let (vault0, _) = vault_pda(&multisig, 0);
 
@@ -826,6 +888,199 @@ fn main() {
     let ctrl_acc = svm.get_account(&ctrl_ms).unwrap();
     assert_eq!(u16::from_le_bytes(ctrl_acc.data[72..74].try_into().unwrap()), 1);
     println!("[PASS] controlled multisig_change_threshold(1) ({cu} CUs)");
+
+    // === Security Review Regression Tests (C1-C4, H1-H5) ===
+
+    // C3: Reinitializing live multisig with original create_key must fail
+    let mut reinit_ms = Vec::new();
+    reinit_ms.extend_from_slice(&disc("global", "multisig_create_v2"));
+    reinit_ms.push(0);
+    reinit_ms.extend_from_slice(&1u16.to_le_bytes());
+    reinit_ms.extend_from_slice(&1u32.to_le_bytes());
+    reinit_ms.extend_from_slice(recipient.pubkey().as_ref());
+    reinit_ms.push(7);
+    reinit_ms.extend_from_slice(&0u32.to_le_bytes());
+    reinit_ms.push(0);
+    reinit_ms.push(0);
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &create_key],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(program_config, false),
+                AccountMeta::new(treasury.pubkey(), false),
+                AccountMeta::new(multisig, false),
+                AccountMeta::new_readonly(create_key.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: reinit_ms,
+        },
+    )
+    .is_err());
+    println!("[PASS] C3: multisig_create_v2 reinit on live multisig rejected");
+
+    // H2: Recreating an existing proposal must fail
+    let (prop1, _) = proposal_pda(&multisig, 1);
+    let mut dup_prop = Vec::new();
+    dup_prop.extend_from_slice(&disc("global", "proposal_create"));
+    dup_prop.extend_from_slice(&1u64.to_le_bytes());
+    dup_prop.push(0);
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop1, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: dup_prop,
+        },
+    )
+    .is_err());
+    println!("[PASS] H2: duplicate proposal_create rejected");
+
+    // C1: vault_transaction_execute with substituted static account key must fail
+    // Create tx #3: transfer 1000 lamports from vault0 to recipient, approve it, then try to execute with `treasury` instead of `recipient`.
+    let mut vtx3_msg = Vec::new();
+    vtx3_msg.push(1); // num_signers
+    vtx3_msg.push(1); // num_writable_signed
+    vtx3_msg.push(1); // num_writable_unsigned
+    vtx3_msg.push(3); // account_keys.len = 3
+    vtx3_msg.extend_from_slice(vault0.as_ref());
+    vtx3_msg.extend_from_slice(recipient.pubkey().as_ref());
+    vtx3_msg.extend_from_slice(SYSTEM_PROGRAM_ID.as_ref());
+    vtx3_msg.push(1); // instructions.len = 1
+    vtx3_msg.push(2);
+    vtx3_msg.push(2); // account_indexes.len = 2
+    vtx3_msg.push(0);
+    vtx3_msg.push(1);
+    let mut ix_d = Vec::new();
+    ix_d.extend_from_slice(&2u32.to_le_bytes());
+    ix_d.extend_from_slice(&1000u64.to_le_bytes());
+    vtx3_msg.extend_from_slice(&(ix_d.len() as u16).to_le_bytes());
+    vtx3_msg.extend_from_slice(&ix_d);
+    vtx3_msg.push(0); // address_table_lookups.len = 0
+
+    let (vtx3, _) = tx_pda(&multisig, 6);
+    let (prop3, _) = proposal_pda(&multisig, 6);
+    let mut vtx3_create = Vec::new();
+    vtx3_create.extend_from_slice(&disc("global", "vault_transaction_create"));
+    vtx3_create.push(0);
+    vtx3_create.push(0);
+    vtx3_create.extend_from_slice(&(vtx3_msg.len() as u32).to_le_bytes());
+    vtx3_create.extend_from_slice(&vtx3_msg);
+    vtx3_create.push(0);
+    send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new(multisig, false),
+                AccountMeta::new(vtx3, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: vtx3_create,
+        },
+    )
+    .expect("vault_transaction_create #3 failed");
+
+    let mut prop3_create = Vec::new();
+    prop3_create.extend_from_slice(&disc("global", "proposal_create"));
+    prop3_create.extend_from_slice(&6u64.to_le_bytes());
+    prop3_create.push(0);
+    send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop3, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(creator.pubkey(), true),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: prop3_create,
+        },
+    )
+    .expect("proposal_create #3 failed");
+
+    for voter in [&m1, &m2, &m3] {
+        let mut app = Vec::new();
+        app.extend_from_slice(&disc("global", "proposal_approve"));
+        app.push(0);
+        send_ix(
+            &mut svm,
+            &creator,
+            &[&creator, voter],
+            Instruction {
+                program_id: SQUADS_V4_PROGRAM_ID,
+                accounts: vec![
+                    AccountMeta::new_readonly(multisig, false),
+                    AccountMeta::new_readonly(voter.pubkey(), true),
+                    AccountMeta::new(prop3, false),
+                ],
+                data: app,
+            },
+        )
+        .expect("proposal_approve #3 failed");
+    }
+
+    // Attempt execute with `treasury` substituted for `recipient`!
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator, &m1],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(prop3, false),
+                AccountMeta::new_readonly(vtx3, false),
+                AccountMeta::new_readonly(m1.pubkey(), true),
+                AccountMeta::new(vault0, false),
+                AccountMeta::new(treasury.pubkey(), false), // WRONG static account!
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: disc("global", "vault_transaction_execute").to_vec(),
+        },
+    )
+    .is_err());
+    println!("[PASS] C1: vault_transaction_execute with substituted static account rejected");
+
+    // H5: Attempt to close stale/non-stale Approved vault tx #3 with a fake empty proposal account
+    let fake_empty_prop = Keypair::new();
+    assert!(send_ix(
+        &mut svm,
+        &creator,
+        &[&creator],
+        Instruction {
+            program_id: SQUADS_V4_PROGRAM_ID,
+            accounts: vec![
+                AccountMeta::new_readonly(multisig, false),
+                AccountMeta::new(fake_empty_prop.pubkey(), false),
+                AccountMeta::new(vtx3, false),
+                AccountMeta::new(creator.pubkey(), false),
+                AccountMeta::new_readonly(SYSTEM_PROGRAM_ID, false),
+            ],
+            data: disc("global", "vault_transaction_accounts_close").to_vec(),
+        },
+    )
+    .is_err());
+    println!("[PASS] H5: vault_transaction_accounts_close with non-PDA empty proposal rejected");
 
     println!("\nAll Squads v4 drop-in LiteSVM compatibility tests PASSED!");
 }
