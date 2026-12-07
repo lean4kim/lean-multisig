@@ -12,4 +12,5 @@ name = "LeanMultisig"
 
 [[require]]
 name = "geppetto"
-path = "../geppetto"
+git = "https://github.com/lean4kim/geppetto"
+rev = "41d90fec54d28ec3459ac7b71daa7643e7d48082"
