@@ -55,39 +55,17 @@ abbrev tagSpendingLimit2 : UInt16 := 0x7469
   rawStoreU64 (buf + 8) tagSpendingLimit0
   rawStoreU32 (buf + 16) tagSpendingLimit1
   rawStoreU16 (buf + 20) tagSpendingLimit2
-  Seeds.writePdaMarker (buf + 23)
   let outPtr := buf + 48
   let slices := buf + 80
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 multisigKeyPtr 32
   Seeds.writeShaSlice slices 2 (buf + 8) 14
   Seeds.writeShaSlice slices 3 createKeyPtr 32
-  Seeds.writeShaSlice slices 4 (buf + 22) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 23) 21
-  let b ← Seeds.findCanonicalBumpLoop slices 7 (buf + 22) outPtr 255
-  let eq ← pubkeyEq expectedKeyPtr outPtr
-  SolanaM.require eq Err.invalidSeeds
-  return b
+  Seeds.verifyCanonicalBump slices 4 progIdPtr outPtr (buf + 22) expectedKeyPtr
 
 @[noinline] def findSpendingLimitBumpForCreate
-    (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 := do
-  let buf ← stackAlloc 192
-  rawStoreU64 buf Seeds.tagMultisig
-  rawStoreU64 (buf + 8) tagSpendingLimit0
-  rawStoreU32 (buf + 16) tagSpendingLimit1
-  rawStoreU16 (buf + 20) tagSpendingLimit2
-  Seeds.writePdaMarker (buf + 23)
-  let outPtr := buf + 48
-  let slices := buf + 80
-  Seeds.writeShaSlice slices 0 buf 8
-  Seeds.writeShaSlice slices 1 multisigKeyPtr 32
-  Seeds.writeShaSlice slices 2 (buf + 8) 14
-  Seeds.writeShaSlice slices 3 createKeyPtr 32
-  Seeds.writeShaSlice slices 4 (buf + 22) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 23) 21
-  Seeds.findCanonicalBumpForSignedCreateLoop slices 7 (buf + 22) outPtr expectedKeyPtr 255
+    (expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr : Ptr) : SolanaM UInt8 :=
+  findSpendingLimitBump expectedKeyPtr multisigKeyPtr createKeyPtr progIdPtr
 
 /-- Derive canonical `SpendingLimit` PDA address into `outKeyPtr`, returning `bump`. -/
 @[noinline] def deriveCanonicalSpendingLimitAddress
@@ -97,16 +75,12 @@ abbrev tagSpendingLimit2 : UInt16 := 0x7469
   rawStoreU64 (buf + 8) tagSpendingLimit0
   rawStoreU32 (buf + 16) tagSpendingLimit1
   rawStoreU16 (buf + 20) tagSpendingLimit2
-  Seeds.writePdaMarker (buf + 23)
   let slices := buf + 48
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 multisigKeyPtr 32
   Seeds.writeShaSlice slices 2 (buf + 8) 14
   Seeds.writeShaSlice slices 3 createKeyPtr 32
-  Seeds.writeShaSlice slices 4 (buf + 22) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 23) 21
-  Seeds.findCanonicalBumpLoop slices 7 (buf + 22) outKeyPtr 255
+  Seeds.findCanonicalBump slices 4 progIdPtr outKeyPtr (buf + 22)
 
 /-- Verify `SpendingLimit` PDA against its stored `bump`. -/
 @[noinline] def verifySpendingLimitPda
@@ -117,7 +91,6 @@ abbrev tagSpendingLimit2 : UInt16 := 0x7469
   rawStoreU32 (buf + 16) tagSpendingLimit1
   rawStoreU16 (buf + 20) tagSpendingLimit2
   rawStoreU8 (buf + 22) bump
-  Seeds.writePdaMarker (buf + 23)
   let outPtr := buf + 48
   let slices := buf + 80
   Seeds.writeShaSlice slices 0 buf 8
@@ -125,10 +98,8 @@ abbrev tagSpendingLimit2 : UInt16 := 0x7469
   Seeds.writeShaSlice slices 2 (buf + 8) 14
   Seeds.writeShaSlice slices 3 createKeyPtr 32
   Seeds.writeShaSlice slices 4 (buf + 22) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 23) 21
-  let rc ← sha256 slices 7 outPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
+  let rc ← createProgramAddress slices 5 progIdPtr outPtr
+  SolanaM.require (rc == 0) Err.invalidSeeds
   let eq ← pubkeyEq expectedKeyPtr outPtr
   SolanaM.require eq Err.invalidSeeds
 

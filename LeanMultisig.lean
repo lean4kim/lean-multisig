@@ -4,7 +4,6 @@ import LeanMultisig.Model.Proofs
 import LeanMultisig.Model.Refinement
 import LeanMultisig.Wire.Discriminators
 import LeanMultisig.Wire.Errors
-import LeanMultisig.Wire.Curve25519
 import LeanMultisig.Wire.Seeds
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts

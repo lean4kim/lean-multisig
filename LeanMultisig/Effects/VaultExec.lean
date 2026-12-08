@@ -232,17 +232,14 @@ decreasing_by
   rawStoreU8  (vbuf + 12) Seeds.tagVault1
   rawStoreU8  (vbuf + 13) vaultIndex
   rawStoreU8  (vbuf + 14) storedBump
-  Seeds.writePdaMarker (vbuf + 15)
   let vslices := vbuf + 40
   Seeds.writeShaSlice vslices 0 vbuf 8
   Seeds.writeShaSlice vslices 1 multisigKeyPtr 32
   Seeds.writeShaSlice vslices 2 (vbuf + 8) 5
   Seeds.writeShaSlice vslices 3 (vbuf + 13) 1
   Seeds.writeShaSlice vslices 4 (vbuf + 14) 1
-  Seeds.writeShaSlice vslices 5 progIdPtr 32
-  Seeds.writeShaSlice vslices 6 (vbuf + 15) 21
-  let rc ← sha256 vslices 7 outKeyPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
+  let rc ← createProgramAddress vslices 5 progIdPtr outKeyPtr
+  SolanaM.require (rc == 0) Err.invalidSeeds
 
 @[noinline] private def writeEphemSignersLoop
     (ephemBumpsPtr txKeyPtr progIdPtr pdaKeysPtr sbuf tagBuf ebuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
@@ -253,17 +250,14 @@ decreasing_by
     rawStoreU64 (ebuf + 16) tagEphem1
     rawStoreU8  (ebuf + 24) idx.toUInt8
     rawStoreU8  (ebuf + 25) bump
-    Seeds.writePdaMarker (ebuf + 26)
     let slices := ebuf + 48
     Seeds.writeShaSlice slices 0 ebuf 8
     Seeds.writeShaSlice slices 1 txKeyPtr 32
     Seeds.writeShaSlice slices 2 (ebuf + 8) 16
     Seeds.writeShaSlice slices 3 (ebuf + 24) 1
     Seeds.writeShaSlice slices 4 (ebuf + 25) 1
-    Seeds.writeShaSlice slices 5 progIdPtr 32
-    Seeds.writeShaSlice slices 6 (ebuf + 26) 21
-    let rc ← sha256 slices 7 (pdaKeysPtr + (1 + idx) * 32)
-    SolanaM.require (rc == 0) Errors.invalidAccount
+    let rc ← createProgramAddress slices 5 progIdPtr (pdaKeysPtr + (1 + idx) * 32)
+    SolanaM.require (rc == 0) Err.invalidSeeds
 
     let t := tagBuf + 16 + idx * 2
     rawStoreU8 t idx.toUInt8
@@ -552,6 +546,262 @@ theorem verifyLookupsLoop_first_lut_bound
               · simp only [hlen, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
             · simp only [heq, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
       · simp only [hown, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+private theorem borsh_readU32_eq_state (buf len off : UInt64) (s : SvmState)
+    (p : UInt32 × UInt64) (s' : SvmState)
+    (h : (LeanMultisig.Wire.Borsh.readU32 buf len off) s = .ok p s') : s' = s := by
+  unfold LeanMultisig.Wire.Borsh.readU32 at h
+  dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, SolanaM.require,
+    LeanSVM.rawLoadU32] at h
+  by_cases hc : (decide (off + 4 ≤ len) && decide (off ≤ off + 4)) = true
+  · simp only [hc, ↓reduceIte, SolanaM.pure] at h; cases h; rfl
+  · simp only [hc, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+/-- `verifyLutIndexesLoop` never mutates `SvmState`. -/
+theorem verifyLutIndexesLoop_pure
+    (txPtr idxOff count lutPtr lutLen msgAccsPtr cursor : UInt64)
+    (s : SvmState) (r : UInt64) (s' : SvmState)
+    (h : verifyLutIndexesLoop txPtr idxOff count lutPtr lutLen msgAccsPtr cursor s = .ok r s') :
+    s' = s := by
+  suffices hgen : ∀ n idxOff count cursor, count.toNat = n →
+      verifyLutIndexesLoop txPtr idxOff count lutPtr lutLen msgAccsPtr cursor s = .ok r s' →
+      s' = s from hgen _ idxOff count cursor rfl h
+  intro n
+  induction n with
+  | zero =>
+      intro idxOff count cursor hdiff h
+      unfold verifyLutIndexesLoop at h
+      have hc0 : count = 0 := UInt64.toNat_inj.mp hdiff
+      subst hc0
+      simp only [beq_self_eq_true, ↓reduceDIte, pure, SolanaM.pure] at h
+      cases h; rfl
+  | succ k ih =>
+      intro idxOff count cursor hdiff h
+      unfold verifyLutIndexesLoop at h
+      have hne : (count == 0) = false := by
+        apply Bool.eq_false_iff.mpr
+        intro hc
+        have : count.toNat = 0 := by rw [beq_iff_eq.mp hc]; rfl
+        omega
+      simp only [hne, Bool.false_eq_true, ↓reduceDIte, bind, SolanaM.bind,
+        LeanSVM.rawLoadU8, LeanSVM.rawLoadU64, SolanaM.require] at h
+      by_cases hlen : 56 + (s.readU8 (txPtr + idxOff)).toUInt64 * 32 + 32 ≤ lutLen
+      · simp only [hlen, decide_true, ↓reduceIte, SolanaM.pure] at h
+        cases hk : pubkeyEq (lutPtr + (56 + (s.readU8 (txPtr + idxOff)).toUInt64 * 32))
+            (AccountView.keyPtr (s.readU64 (msgAccsPtr + cursor * 8))) s with
+        | err _ _ => rw [hk] at h; cases h
+        | ok eq s1 =>
+            have hs1 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hk
+            rw [hs1] at hk; rw [hk] at h
+            by_cases heq : eq = true
+            · simp only [heq, ↓reduceIte, SolanaM.pure] at h
+              have h1 : (1 : UInt64).toNat = 1 := rfl
+              have hc1 : (count - 1).toNat = k := by
+                have hle : (1 : UInt64) ≤ count := UInt64.le_iff_toNat_le.mpr (by rw [h1]; omega)
+                rw [UInt64.toNat_sub_of_le _ _ hle, h1]; omega
+              exact ih (idxOff + 1) (count - 1) (cursor + 1) hc1 h
+            · simp only [heq, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+      · simp only [hlen, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+/-- `verifyLookupsLoop` never mutates `SvmState`. -/
+theorem verifyLookupsLoop_pure
+    (txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur : UInt64)
+    (s s' : SvmState)
+    (h : verifyLookupsLoop txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s') :
+    s' = s := by
+  suffices hgen : ∀ n off idx wCur rCur, numLookups.toNat - idx.toNat = n →
+      verifyLookupsLoop txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s' →
+      s' = s from hgen _ off idx wCur rCur rfl h
+  intro n
+  induction n with
+  | zero =>
+      intro off idx wCur rCur hdiff h
+      unfold verifyLookupsLoop at h
+      have hge : ¬ idx < numLookups := by
+        intro hlt
+        have := UInt64.lt_iff_toNat_lt.mp hlt
+        omega
+      simp only [hge, ↓reduceDIte, pure, SolanaM.pure] at h
+      cases h; rfl
+  | succ k ih =>
+      intro off idx wCur rCur hdiff h
+      unfold verifyLookupsLoop at h
+      have hlt : idx < numLookups := UInt64.lt_iff_toNat_lt.mpr (by omega)
+      simp only [hlt, ↓reduceDIte, bind, SolanaM.bind, LeanSVM.rawLoadU64] at h
+      cases ho : checkLutProgramOwner (AccountView.ownerPtr (s.readU64 (lutAccsPtr + idx * 8))) s with
+      | err _ _ => rw [ho] at h; cases h
+      | ok ownerOk s1 =>
+          have hs1 : s1 = s := by
+            unfold checkLutProgramOwner at ho
+            dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, LeanSVM.rawLoadU64] at ho
+            cases ho; rfl
+          rw [hs1] at ho; rw [ho] at h; dsimp only [SolanaM.require] at h
+          by_cases hown : ownerOk = true
+          · simp only [hown, ↓reduceIte, SolanaM.pure] at h
+            cases hk : pubkeyEq (AccountView.keyPtr (s.readU64 (lutAccsPtr + idx * 8))) (txPtr + off) s with
+            | err _ _ => rw [hk] at h; cases h
+            | ok eqKey s2 =>
+                have hs2 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hk
+                rw [hs2] at hk; rw [hk] at h; dsimp only [SolanaM.require] at h
+                by_cases heq : eqKey = true
+                · simp only [heq, ↓reduceIte, SolanaM.pure, AccountView.dataLen, LeanSVM.rawLoadU64] at h
+                  by_cases hlen : 56 ≤ s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset)
+                  · simp only [hlen, decide_true, ↓reduceIte, SolanaM.pure] at h
+                    cases hr1 : (LeanMultisig.Wire.Borsh.readU32 txPtr txLen (off + 32)) s with
+                    | err _ _ => rw [hr1] at h; cases h
+                    | ok p1 s3 =>
+                        have hs3 := borsh_readU32_eq_state _ _ _ _ _ _ hr1
+                        rw [hs3] at hr1; rw [hr1] at h; dsimp only at h
+                        cases hw : verifyLutIndexesLoop txPtr p1.2 p1.1.toUInt64
+                            (AccountView.dataPtr (s.readU64 (lutAccsPtr + idx * 8)))
+                            (s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset))
+                            msgAccsPtr wCur s with
+                        | err _ _ => rw [hw] at h; cases h
+                        | ok wCur' s4 =>
+                            have hs4 := verifyLutIndexesLoop_pure _ _ _ _ _ _ _ _ _ _ hw
+                            rw [hs4] at hw; rw [hw] at h; dsimp only at h
+                            cases hr2 : (LeanMultisig.Wire.Borsh.readU32 txPtr txLen (p1.2 + p1.1.toUInt64)) s with
+                            | err _ _ => rw [hr2] at h; cases h
+                            | ok p2 s5 =>
+                                have hs5 := borsh_readU32_eq_state _ _ _ _ _ _ hr2
+                                rw [hs5] at hr2; rw [hr2] at h; dsimp only at h
+                                cases hr : verifyLutIndexesLoop txPtr p2.2 p2.1.toUInt64
+                                    (AccountView.dataPtr (s.readU64 (lutAccsPtr + idx * 8)))
+                                    (s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset))
+                                    msgAccsPtr rCur s with
+                                | err _ _ => rw [hr] at h; cases h
+                                | ok rCur' s6 =>
+                                    have hs6 := verifyLutIndexesLoop_pure _ _ _ _ _ _ _ _ _ _ hr
+                                    rw [hs6] at hr; rw [hr] at h; dsimp only at h
+                                    have h1 : (1 : UInt64).toNat = 1 := rfl
+                                    have hsz : numLookups.toNat < UInt64.size := numLookups.toBitVec.isLt
+                                    have hszVal : UInt64.size = 18446744073709551616 := rfl
+                                    have hltN := UInt64.lt_iff_toNat_lt.mp hlt
+                                    have hadd : (idx + 1).toNat = idx.toNat + 1 := by
+                                      rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+                                    exact ih (p2.2 + p2.1.toUInt64) (idx + 1) wCur' rCur' (by rw [hadd]; omega) h
+                  · simp only [hlen, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+                · simp only [heq, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+          · simp only [hown, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+/-- Inductive LUT binding: any successful `verifyLookupsLoop` validates every lookup entry `i`
+    with `idx ≤ i < numLookups` (`owner = lutProg0`, `dataLen ≥ 56`, and pubkey matches its
+    serialized LUT key in `txPtr`). -/
+theorem verifyLookupsLoop_lut_bound_at
+    (txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur : UInt64)
+    (s s' : SvmState)
+    (h : verifyLookupsLoop txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s') :
+    ∀ i : UInt64, idx ≤ i → i < numLookups →
+      let lutAcc := s.readU64 (lutAccsPtr + i * 8)
+      s.readU64 (AccountView.ownerPtr lutAcc) = lutProg0 ∧
+      56 ≤ s.readU64 (lutAcc + ABI.accDataLenOffset) ∧
+      ∃ off_i, LeanSVM.Verify.readPubkey s (AccountView.keyPtr lutAcc) = LeanSVM.Verify.readPubkey s (txPtr + off_i) := by
+  suffices hgen : ∀ n off idx wCur rCur, numLookups.toNat - idx.toNat = n →
+      verifyLookupsLoop txPtr txLen off idx numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s' →
+      ∀ i : UInt64, idx ≤ i → i < numLookups →
+        let lutAcc := s.readU64 (lutAccsPtr + i * 8)
+        s.readU64 (AccountView.ownerPtr lutAcc) = lutProg0 ∧
+        56 ≤ s.readU64 (lutAcc + ABI.accDataLenOffset) ∧
+        ∃ off_i, LeanSVM.Verify.readPubkey s (AccountView.keyPtr lutAcc) = LeanSVM.Verify.readPubkey s (txPtr + off_i)
+    from hgen _ off idx wCur rCur rfl h
+  intro n
+  induction n with
+  | zero =>
+      intro off idx wCur rCur hdiff _ i hle hlt
+      have := UInt64.le_iff_toNat_le.mp hle
+      have := UInt64.lt_iff_toNat_lt.mp hlt
+      omega
+  | succ k ih =>
+      intro off idx wCur rCur hdiff h i hle hlt
+      unfold verifyLookupsLoop at h
+      have hidx : idx < numLookups := UInt64.lt_iff_toNat_lt.mpr (by omega)
+      simp only [hidx, ↓reduceDIte, bind, SolanaM.bind, LeanSVM.rawLoadU64] at h
+      cases ho : checkLutProgramOwner (AccountView.ownerPtr (s.readU64 (lutAccsPtr + idx * 8))) s with
+      | err _ _ => rw [ho] at h; cases h
+      | ok ownerOk s1 =>
+          have hs1 : s1 = s := by
+            unfold checkLutProgramOwner at ho
+            dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, LeanSVM.rawLoadU64] at ho
+            cases ho; rfl
+          rw [hs1] at ho; rw [ho] at h; dsimp only [SolanaM.require] at h
+          by_cases hown : ownerOk = true
+          · simp only [hown, ↓reduceIte, SolanaM.pure] at h
+            cases hk : pubkeyEq (AccountView.keyPtr (s.readU64 (lutAccsPtr + idx * 8))) (txPtr + off) s with
+            | err _ _ => rw [hk] at h; cases h
+            | ok eqKey s2 =>
+                have hs2 := LeanSVM.Verify.PureM.eq_state (LeanSVM.Verify.PureM.pubkeyEq _ _) hk
+                rw [hs2] at hk; rw [hk] at h; dsimp only [SolanaM.require] at h
+                by_cases heq : eqKey = true
+                · simp only [heq, ↓reduceIte, SolanaM.pure, AccountView.dataLen, LeanSVM.rawLoadU64] at h
+                  by_cases hlen : 56 ≤ s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset)
+                  · simp only [hlen, decide_true, ↓reduceIte, SolanaM.pure] at h
+                    cases hr1 : (LeanMultisig.Wire.Borsh.readU32 txPtr txLen (off + 32)) s with
+                    | err _ _ => rw [hr1] at h; cases h
+                    | ok p1 s3 =>
+                        have hs3 := borsh_readU32_eq_state _ _ _ _ _ _ hr1
+                        rw [hs3] at hr1; rw [hr1] at h; dsimp only at h
+                        cases hw : verifyLutIndexesLoop txPtr p1.2 p1.1.toUInt64
+                            (AccountView.dataPtr (s.readU64 (lutAccsPtr + idx * 8)))
+                            (s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset))
+                            msgAccsPtr wCur s with
+                        | err _ _ => rw [hw] at h; cases h
+                        | ok wCur' s4 =>
+                            have hs4 := verifyLutIndexesLoop_pure _ _ _ _ _ _ _ _ _ _ hw
+                            rw [hs4] at hw; rw [hw] at h; dsimp only at h
+                            cases hr2 : (LeanMultisig.Wire.Borsh.readU32 txPtr txLen (p1.2 + p1.1.toUInt64)) s with
+                            | err _ _ => rw [hr2] at h; cases h
+                            | ok p2 s5 =>
+                                have hs5 := borsh_readU32_eq_state _ _ _ _ _ _ hr2
+                                rw [hs5] at hr2; rw [hr2] at h; dsimp only at h
+                                cases hr : verifyLutIndexesLoop txPtr p2.2 p2.1.toUInt64
+                                    (AccountView.dataPtr (s.readU64 (lutAccsPtr + idx * 8)))
+                                    (s.readU64 (s.readU64 (lutAccsPtr + idx * 8) + ABI.accDataLenOffset))
+                                    msgAccsPtr rCur s with
+                                | err _ _ => rw [hr] at h; cases h
+                                | ok rCur' s6 =>
+                                    have hs6 := verifyLutIndexesLoop_pure _ _ _ _ _ _ _ _ _ _ hr
+                                    rw [hs6] at hr; rw [hr] at h; dsimp only at h
+                                    by_cases hieq : i = idx
+                                    · subst hieq
+                                      have hKey : LeanSVM.Verify.readPubkey s (AccountView.keyPtr (s.readU64 (lutAccsPtr + i * 8))) =
+                                          LeanSVM.Verify.readPubkey s (txPtr + off) := by
+                                        have hiff := ((LeanSVM.Verify.pubkeyEq_ok_iff _ _ eqKey s s).mp hk).1
+                                        rw [heq] at hiff
+                                        exact of_decide_eq_true hiff.symm
+                                      have hLut0 : s.readU64 (AccountView.ownerPtr (s.readU64 (lutAccsPtr + i * 8))) = lutProg0 := by
+                                        unfold checkLutProgramOwner at ho
+                                        dsimp only [bind, SolanaM.bind, pure, SolanaM.pure, LeanSVM.rawLoadU64] at ho
+                                        cases ho
+                                        simp only [Bool.and_eq_true, beq_iff_eq] at hown
+                                        exact hown.1.1.1
+                                      exact ⟨hLut0, hlen, off, hKey⟩
+                                    · have h1 : (1 : UInt64).toNat = 1 := rfl
+                                      have hsz : numLookups.toNat < UInt64.size := numLookups.toBitVec.isLt
+                                      have hszVal : UInt64.size = 18446744073709551616 := rfl
+                                      have hltN := UInt64.lt_iff_toNat_lt.mp hidx
+                                      have hadd : (idx + 1).toNat = idx.toNat + 1 := by
+                                        rw [UInt64.toNat_add, h1, Nat.mod_eq_of_lt (by omega)]
+                                      have hi_ge : idx + 1 ≤ i := by
+                                        have hleN := UInt64.le_iff_toNat_le.mp hle
+                                        have hneN : i.toNat ≠ idx.toNat := fun he => hieq (UInt64.toNat_inj.mp he)
+                                        exact UInt64.le_iff_toNat_le.mpr (by rw [hadd]; omega)
+                                      exact ih (p2.2 + p2.1.toUInt64) (idx + 1) wCur' rCur' (by rw [hadd]; omega) h i hi_ge hlt
+                  · simp only [hlen, decide_false, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+                · simp only [heq, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+          · simp only [hown, Bool.false_eq_true, ↓reduceIte, SolanaM.fail] at h; cases h
+
+/-- Full-range specialization of `verifyLookupsLoop_lut_bound_at` starting from index `0`. -/
+theorem verifyLookupsLoop_all_luts_bound
+    (txPtr txLen off numLookups lutAccsPtr msgAccsPtr wCur rCur : UInt64)
+    (s s' : SvmState)
+    (h : verifyLookupsLoop txPtr txLen off 0 numLookups lutAccsPtr msgAccsPtr wCur rCur s = .ok () s') :
+    ∀ i : UInt64, i < numLookups →
+      let lutAcc := s.readU64 (lutAccsPtr + i * 8)
+      s.readU64 (AccountView.ownerPtr lutAcc) = lutProg0 ∧
+      56 ≤ s.readU64 (lutAcc + ABI.accDataLenOffset) ∧
+      ∃ off_i, LeanSVM.Verify.readPubkey s (AccountView.keyPtr lutAcc) = LeanSVM.Verify.readPubkey s (txPtr + off_i) :=
+  fun i hlt => verifyLookupsLoop_lut_bound_at txPtr txLen off 0 numLookups lutAccsPtr msgAccsPtr wCur rCur s s' h i
+    (UInt64.le_iff_toNat_le.mpr (Nat.zero_le _)) hlt
 
 /-- `buildCpiAccounts` rejects any writable CPI account whose pubkey aliases `proposal`,
     `multisig`, or `txAcc` (and `protExtraKeyPtr` when non-zero). -/

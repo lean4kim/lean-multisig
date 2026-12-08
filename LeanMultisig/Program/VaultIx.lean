@@ -257,7 +257,7 @@ abbrev lutProg3 : UInt64 := 0x00000082492418c1
     rawStoreU8 (buf + 24) idx
     let outPtr := buf + 48
     let slices := buf + 80
-    let bump ← Seeds.findCanonicalBumpLoop slices 7 (buf + 25) outPtr 255
+    let bump ← Seeds.findCanonicalBump slices 4 progIdPtr outPtr (buf + 25)
     rawStoreU8 (dstPtr + idx.toUInt64) bump
     deriveEphemBumpsLoop txKeyPtr progIdPtr dstPtr buf (idx + 1) count
   else
@@ -278,15 +278,11 @@ decreasing_by
   rawStoreU64 buf Seeds.tagMultisig
   rawStoreU64 (buf + 8) tagEphem0
   rawStoreU64 (buf + 16) tagEphem1
-  Seeds.writePdaMarker (buf + 26)
   let slices := buf + 80
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 txKeyPtr 32
   Seeds.writeShaSlice slices 2 (buf + 8) 16
   Seeds.writeShaSlice slices 3 (buf + 24) 1
-  Seeds.writeShaSlice slices 4 (buf + 25) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (buf + 26) 21
   deriveEphemBumpsLoop txKeyPtr progIdPtr dstPtr buf 0 count
 
 @[noinline] def vaultTransactionCreate (a0 : AccountView) (progId ixPtr : Ptr) (ixLen : UInt64) : SolanaM Unit := do
@@ -493,16 +489,16 @@ decreasing_by
   omega
 
 @[noinline] private def findEphemBumpInRemLoop
-    (msgAccsPtr numMsgAccs : UInt64) (buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
+    (progIdPtr msgAccsPtr : Ptr) (numMsgAccs : UInt64) (buf : Ptr) (b : UInt8) : SolanaM UInt8 := do
   rawStoreU8 (buf + 25) b
   let outPtr := buf + 48
   let slices := buf + 80
-  let rc ← sha256 slices 7 outPtr
+  let rc ← createProgramAddress slices 5 progIdPtr outPtr
   if rc == 0 then
     let matched ← matchAnyRemAcc outPtr msgAccsPtr 0 numMsgAccs
     if matched then return b
   if h : b == 0 then SolanaM.fail Err.invalidSeeds
-  else findEphemBumpInRemLoop msgAccsPtr numMsgAccs buf (b - 1)
+  else findEphemBumpInRemLoop progIdPtr msgAccsPtr numMsgAccs buf (b - 1)
 termination_by b.toNat
 decreasing_by
   have hne : b ≠ 0 := by intro h0; simp [h0] at h
@@ -521,16 +517,13 @@ decreasing_by
   rawStoreU64 (ebuf + 8) tagEphem0
   rawStoreU64 (ebuf + 16) tagEphem1
   rawStoreU8  (ebuf + 24) ephemIdx
-  Seeds.writePdaMarker (ebuf + 26)
   let slices := ebuf + 80
   Seeds.writeShaSlice slices 0 ebuf 8
   Seeds.writeShaSlice slices 1 txKeyPtr 32
   Seeds.writeShaSlice slices 2 (ebuf + 8) 16
   Seeds.writeShaSlice slices 3 (ebuf + 24) 1
   Seeds.writeShaSlice slices 4 (ebuf + 25) 1
-  Seeds.writeShaSlice slices 5 progIdPtr 32
-  Seeds.writeShaSlice slices 6 (ebuf + 26) 21
-  findEphemBumpInRemLoop msgAccsPtr numMsgAccs ebuf startBump
+  findEphemBumpInRemLoop progIdPtr msgAccsPtr numMsgAccs ebuf startBump
 
 private def matchesAnyPdaKey (keyPtr pdaKeysPtr : Ptr) (i n : UInt64) : SolanaM Bool := do
   if h : i < n then
@@ -599,17 +592,14 @@ decreasing_by
   rawStoreU8  (vbuf + 12) Seeds.tagVault1
   rawStoreU8  (vbuf + 13) vaultIndex
   rawStoreU8  (vbuf + 14) storedBump
-  Seeds.writePdaMarker (vbuf + 15)
   let vslices := vbuf + 40
   Seeds.writeShaSlice vslices 0 vbuf 8
   Seeds.writeShaSlice vslices 1 multisigKeyPtr 32
   Seeds.writeShaSlice vslices 2 (vbuf + 8) 5
   Seeds.writeShaSlice vslices 3 (vbuf + 13) 1
   Seeds.writeShaSlice vslices 4 (vbuf + 14) 1
-  Seeds.writeShaSlice vslices 5 progIdPtr 32
-  Seeds.writeShaSlice vslices 6 (vbuf + 15) 21
-  let rc ← sha256 vslices 7 outKeyPtr
-  SolanaM.require (rc == 0) Errors.invalidAccount
+  let rc ← createProgramAddress vslices 5 progIdPtr outKeyPtr
+  SolanaM.require (rc == 0) Err.invalidSeeds
 
 @[noinline] def writeEphemSignersLoop
     (ephemBumpsPtr txKeyPtr progIdPtr pdaKeysPtr sbuf tagBuf ebuf : Ptr) (idx count : UInt64) : SolanaM Unit := do
@@ -620,17 +610,14 @@ decreasing_by
     rawStoreU64 (ebuf + 16) tagEphem1
     rawStoreU8  (ebuf + 24) idx.toUInt8
     rawStoreU8  (ebuf + 25) bump
-    Seeds.writePdaMarker (ebuf + 26)
     let slices := ebuf + 48
     Seeds.writeShaSlice slices 0 ebuf 8
     Seeds.writeShaSlice slices 1 txKeyPtr 32
     Seeds.writeShaSlice slices 2 (ebuf + 8) 16
     Seeds.writeShaSlice slices 3 (ebuf + 24) 1
     Seeds.writeShaSlice slices 4 (ebuf + 25) 1
-    Seeds.writeShaSlice slices 5 progIdPtr 32
-    Seeds.writeShaSlice slices 6 (ebuf + 26) 21
-    let rc ← sha256 slices 7 (pdaKeysPtr + (1 + idx) * 32)
-    SolanaM.require (rc == 0) Errors.invalidAccount
+    let rc ← createProgramAddress slices 5 progIdPtr (pdaKeysPtr + (1 + idx) * 32)
+    SolanaM.require (rc == 0) Err.invalidSeeds
 
     let t := tagBuf + 16 + idx * 2
     rawStoreU8 t idx.toUInt8

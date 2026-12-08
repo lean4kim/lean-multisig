@@ -69,14 +69,10 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   rawStoreU64 (buf + 35) tagBatchTx1
   rawStoreU8  (buf + 43) tagBatchTx2
   rawStoreU32 (buf + 44) txSubIdx
-  -- Wait: keep bump at +37? No, put bump at +48 and marker at +49, out at +72, slices at +104!
-  -- Actually, use clean non-overlapping offsets:
-  -- [0..8] multisig, [8..19] transaction, [19..27] batchIdx, [27..44] batch_transaction, [44..48] txSubIdx, [48] bump, [49..70] marker, [72..104] out, [104..248] 9 slices
   rawStoreU64 (buf + 27) tagBatchTx0
   rawStoreU64 (buf + 35) tagBatchTx1
   rawStoreU8  (buf + 43) tagBatchTx2
   rawStoreU32 (buf + 44) txSubIdx
-  Seeds.writePdaMarker (buf + 49)
   let slices := buf + 104
   Seeds.writeShaSlice slices 0 buf 8
   Seeds.writeShaSlice slices 1 multisigKeyPtr 32
@@ -84,10 +80,7 @@ abbrev tagBatchTx2 : UInt8  := 0x6e
   Seeds.writeShaSlice slices 3 (buf + 19) 8
   Seeds.writeShaSlice slices 4 (buf + 27) 17
   Seeds.writeShaSlice slices 5 (buf + 44) 4
-  Seeds.writeShaSlice slices 6 (buf + 48) 1
-  Seeds.writeShaSlice slices 7 progIdPtr 32
-  Seeds.writeShaSlice slices 8 (buf + 49) 21
-  Seeds.findCanonicalBumpForSignedCreateLoop slices 9 (buf + 48) (buf + 72) expectedKeyPtr 255
+  Seeds.verifyCanonicalBump slices 6 progIdPtr (buf + 72) (buf + 48) expectedKeyPtr
 
 @[noinline] private def initBatchTxPda
     (sysProg rentPayer batchTxAcc multisig : AccountView)

@@ -7,6 +7,7 @@
   - Account preconditions for `ProposalIx.proposalActivate`
 -/
 import LeanSVM.Verify
+import LeanSVM.Verify.Footprint
 import LeanMultisig.Wire.Borsh
 import LeanMultisig.Program.Accounts
 import LeanMultisig.Program.Helpers
@@ -917,19 +918,29 @@ theorem stackWrites_bind_zero {α β : Type} {m : SolanaM α} {f : α → Solana
     StackWrites 0 hi (m >>= f) :=
   stackWrites_bind hm hf (by decide)
 
-theorem writePdaMarker_stackWrites (ptr hi : Ptr)
-    (hhi : ptr.toNat + 21 ≤ hi.toNat) :
-    StackWrites 0 hi (Seeds.writePdaMarker ptr) := by
-  unfold Seeds.writePdaMarker
-  have hsz : hi.toNat < 2 ^ 64 := hi.toBitVec.isLt
-  have hlt (k w : Nat) (hk : k + w ≤ 21) : (ptr + UInt64.ofNat k).toNat + w ≤ hi.toNat := by
-    have : (UInt64.ofNat k).toNat = k := Nat.mod_eq_of_lt (by omega)
-    rw [UInt64.toNat_add, this, Nat.mod_eq_of_lt (by omega)]
-    omega
-  refine stackWrites_bind_zero (stackWrites_rawStoreU64 _ _ hi (by simpa using hlt 0 8 (by omega))) (fun _ => ?_)
-  refine stackWrites_bind_zero (stackWrites_rawStoreU64 _ _ hi (hlt 8 8 (by omega))) (fun _ => ?_)
-  refine stackWrites_bind_zero (stackWrites_rawStoreU32 _ _ hi (hlt 16 4 (by omega))) (fun _ => ?_)
-  exact stackWrites_rawStoreU8 _ _ hi (UInt64.lt_iff_toNat_lt.mpr (hlt 20 1 (by omega)))
+theorem stackWrites_createProgramAddress (seedsPtr seedsLen progIdPtr outPtr hi : Ptr)
+    (hhi : outPtr.toNat + 32 ≤ hi.toNat) :
+    StackWrites 0 hi (createProgramAddress seedsPtr seedsLen progIdPtr outPtr) := by
+  intro s rc s' _ _ hok
+  have hsz : outPtr.toNat + 32 ≤ 2 ^ 64 := Nat.le_trans hhi (Nat.le_of_lt hi.toBitVec.isLt)
+  have hwr := WritesWithin.createProgramAddress seedsPtr seedsLen progIdPtr outPtr hsz s rc s' hok
+  have hs'_sp : s'.stackSp = s.stackSp := by
+    unfold LeanSVM.createProgramAddress sysCreateProgramAddress at hok
+    split at hok
+    · cases hok; rfl
+    · split at hok
+      · cases hok; rfl
+      · dsimp only at hok
+        split at hok
+        · cases hok; rfl
+        · cases hok; rfl
+  refine ⟨UInt64.le_iff_toNat_le.mpr (by rw [hs'_sp]; simp),
+    by rw [hs'_sp]; exact UInt64.le_refl _, fun addr haddr => ?_⟩
+  apply hwr addr
+  unfold inSpan
+  have ha := UInt64.le_iff_toNat_le.mp haddr
+  have h32 : (32 : UInt64).toNat = 32 := rfl
+  omega
 
 theorem writeShaSlice_stackWrites (arrPtr idx sPtr sLen hi : Ptr)
     (hhi : arrPtr.toNat + idx.toNat * 16 + 16 ≤ hi.toNat) :
@@ -981,29 +992,23 @@ theorem verifyMultisigPda_stackWrites
       have hrest : StackWrites 0 hi (do
           rawStoreU64 buf Seeds.tagMultisig
           rawStoreU8 (buf + 8) bump
-          Seeds.writePdaMarker (buf + 9)
           let outPtr := buf + 32
           let slices := buf + 64
           Seeds.writeShaSlice slices 0 buf 8
           Seeds.writeShaSlice slices 1 buf 8
           Seeds.writeShaSlice slices 2 createKeyPtr 32
           Seeds.writeShaSlice slices 3 (buf + 8) 1
-          Seeds.writeShaSlice slices 4 progIdPtr 32
-          Seeds.writeShaSlice slices 5 (buf + 9) 21
-          let rc ← sha256 slices 6 outPtr
-          SolanaM.require (rc == 0) Errors.invalidAccount
+          let rc ← createProgramAddress slices 4 progIdPtr outPtr
+          SolanaM.require (rc == 0) Err.invalidSeeds
           let eq ← pubkeyEq expectedKeyPtr outPtr
           SolanaM.require eq Err.invalidSeeds) := by
         refine stackWrites_bind_zero (stackWrites_rawStoreU64 _ _ hi (by simpa using hlt 0 8 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_rawStoreU8 _ _ hi (UInt64.lt_iff_toNat_lt.mpr (hlt 8 1 (by omega)))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writePdaMarker_stackWrites _ hi (hlt 9 21 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 0 _ _ hi (by simpa using hlt 64 16 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 1 _ _ hi (by simpa using hlt 64 32 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 2 _ _ hi (by simpa using hlt 64 48 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 3 _ _ hi (by simpa using hlt 64 64 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 4 _ _ hi (by simpa using hlt 64 80 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 5 _ _ hi (by simpa using hlt 64 96 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (stackWrites_sha256 _ _ _ hi (hlt 32 32 (by omega))) (fun _ => ?_)
+        refine stackWrites_bind_zero (stackWrites_createProgramAddress _ _ _ _ hi (hlt 32 32 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_pureM (PureM.require _ _) 0 hi) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_pureM (PureM.pubkeyEq _ _) 0 hi) (fun _ => ?_)
         exact stackWrites_pureM (PureM.require _ _) 0 hi
@@ -1097,7 +1102,6 @@ theorem verifySpendingLimitPda_stackWrites
           rawStoreU32 (buf + 16) Effects.SpendingLimit.tagSpendingLimit1
           rawStoreU16 (buf + 20) Effects.SpendingLimit.tagSpendingLimit2
           rawStoreU8 (buf + 22) bump
-          Seeds.writePdaMarker (buf + 23)
           let outPtr := buf + 48
           let slices := buf + 80
           Seeds.writeShaSlice slices 0 buf 8
@@ -1105,10 +1109,8 @@ theorem verifySpendingLimitPda_stackWrites
           Seeds.writeShaSlice slices 2 (buf + 8) 14
           Seeds.writeShaSlice slices 3 createKeyPtr 32
           Seeds.writeShaSlice slices 4 (buf + 22) 1
-          Seeds.writeShaSlice slices 5 progIdPtr 32
-          Seeds.writeShaSlice slices 6 (buf + 23) 21
-          let rc ← sha256 slices 7 outPtr
-          SolanaM.require (rc == 0) Errors.invalidAccount
+          let rc ← createProgramAddress slices 5 progIdPtr outPtr
+          SolanaM.require (rc == 0) Err.invalidSeeds
           let eq ← pubkeyEq expectedKeyPtr outPtr
           SolanaM.require eq Err.invalidSeeds) := by
         refine stackWrites_bind_zero (stackWrites_rawStoreU64 _ _ hi (by simpa using hlt 0 8 (by omega))) (fun _ => ?_)
@@ -1116,15 +1118,12 @@ theorem verifySpendingLimitPda_stackWrites
         refine stackWrites_bind_zero (stackWrites_rawStoreU32 _ _ hi (hlt 16 4 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_rawStoreU16 _ _ hi (hlt 20 2 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_rawStoreU8 _ _ hi (UInt64.lt_iff_toNat_lt.mpr (hlt 22 1 (by omega)))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writePdaMarker_stackWrites _ hi (hlt 23 21 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 0 _ _ hi (by simpa using hlt 80 16 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 1 _ _ hi (by simpa using hlt 80 32 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 2 _ _ hi (by simpa using hlt 80 48 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 3 _ _ hi (by simpa using hlt 80 64 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 4 _ _ hi (by simpa using hlt 80 80 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 5 _ _ hi (by simpa using hlt 80 96 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (writeShaSlice_stackWrites _ 6 _ _ hi (by simpa using hlt 80 112 (by omega))) (fun _ => ?_)
-        refine stackWrites_bind_zero (stackWrites_sha256 _ _ _ hi (hlt 48 32 (by omega))) (fun _ => ?_)
+        refine stackWrites_bind_zero (stackWrites_createProgramAddress _ _ _ _ hi (hlt 48 32 (by omega))) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_pureM (PureM.require _ _) 0 hi) (fun _ => ?_)
         refine stackWrites_bind_zero (stackWrites_pureM (PureM.pubkeyEq _ _) 0 hi) (fun _ => ?_)
         exact stackWrites_pureM (PureM.require _ _) 0 hi

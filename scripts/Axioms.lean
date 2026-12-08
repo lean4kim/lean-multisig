@@ -84,6 +84,10 @@ import LeanMultisig
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_multisigCreateV2_requires_uninit
 #print axioms LeanMultisig.Geppetto.Verify.core_entrypoint_proposalActivate_enforces_handler
 #print axioms LeanMultisig.Effects.VaultExec.verifyLookupsLoop_first_lut_bound
+#print axioms LeanMultisig.Effects.VaultExec.verifyLutIndexesLoop_pure
+#print axioms LeanMultisig.Effects.VaultExec.verifyLookupsLoop_pure
+#print axioms LeanMultisig.Effects.VaultExec.verifyLookupsLoop_lut_bound_at
+#print axioms LeanMultisig.Effects.VaultExec.verifyLookupsLoop_all_luts_bound
 #print axioms LeanMultisig.Effects.VaultExec.buildCpiAccounts_first_protects_writable
 #print axioms LeanMultisig.Model.Refinement.proposalActivate_wire_refines_model
 #print axioms LeanMultisig.Model.Refinement.vaultTransactionExecute_wire_refines_model
